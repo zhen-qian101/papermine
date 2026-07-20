@@ -92,11 +92,6 @@ def _cross_link_existing(conn, main: openalex.Work, log=None) -> int:
         if db.get_paper(conn, rid):
             db.add_edge(conn, main.id, rid, "builds_on")
             n += 1
-    # any existing paper that cites main -> main (edges stored on ingest below)
-    for row in conn.execute(
-        "SELECT id FROM edges WHERE dst = ? AND rel = 'builds_on'", (main.id,)
-    ):
-        n += 1  # already linked by a prior add; counted for reporting
     return n
 
 
@@ -119,6 +114,7 @@ def add_paper(
 
     with db.session() as conn:
         main_ing = _ingest_work(conn, main, depth=0, brief=False, log=log)
+        conn.commit()  # persist the (expensive) main summary before doing more
 
         # --- literature review analysis ---
         _log(f"Fetching {len(main.referenced_works)} references...", log)
@@ -155,6 +151,7 @@ def add_paper(
             theme_members.setdefault(sel["theme"], []).append((rw.id, ing.slug))
             # write the related paper's own note
             _write_note(conn, ing, depth=1, related=[])
+            conn.commit()  # persist each related summary as we go
 
         # shared-theme edges among the related papers
         for members in theme_members.values():
