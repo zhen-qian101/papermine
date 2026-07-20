@@ -1,0 +1,19 @@
+# Copy to config.local.toml (gitignored) and fill in secrets.
+# Any value can also be overridden by an environment variable (see config.py).
+
+[ollama]
+# Ollama Cloud API key. Also settable via OLLAMA_API_KEY env var.
+api_key = "PUT-YOUR-OLLAMA-KEY-HERE"
+host = "https://ollama.com"
+model = "gemma4:31b"
+think = "high"          # high | medium | low | false
+num_ctx = 32768         # context window
+num_predict = 8000      # generous: thinking + answer share this budget
+
+[storage]
+# Where PDFs and the Obsidian vault live.
+root = "/mnt/sandisk/papermine"
+
+[contact]
+# Sent in User-Agent to OpenAlex / arXiv / DBLP (polite pool). Optional.
+email = "you@example.com"

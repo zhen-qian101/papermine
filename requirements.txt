@@ -1,0 +1,5 @@
+# papermine dependencies.
+# The LLM layer (Gemma via Ollama Cloud) and all HTTP use only the Python
+# standard library (urllib, tomllib). The single third-party dependency is for
+# extracting text from downloaded PDFs:
+pypdf>=4.0
