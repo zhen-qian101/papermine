@@ -17,3 +17,16 @@ root = "/mnt/sandisk/papermine"
 [contact]
 # Sent in User-Agent to OpenAlex / arXiv / DBLP (polite pool). Optional.
 email = "you@example.com"
+
+[pdf]
+# PDF text backend. "auto" uses IBM Docling if installed (better structure /
+# reading order / references), else falls back to pypdf.
+backend = "auto"            # auto | docling | pypdf
+
+[recursion]
+# `pm add` expands the citation graph breadth-first up to max_depth. fan_out is
+# the number of key related works expanded at each depth level (shrinking to
+# tame the branching factor); max_papers caps the whole run.
+max_depth = 1               # override per-run with `pm add --depth N`
+fan_out = [6, 4, 3, 2]
+max_papers = 40

@@ -51,10 +51,19 @@ class Cfg:
     vault_dir: Path
     db_path: Path
     contact_email: str
+    pdf_backend: str            # "auto" | "docling" | "pypdf"
+    max_depth: int              # recursion depth for `pm add`
+    fan_out: list[int]          # related works to expand per depth level
+    max_papers: int             # global cap per `pm add` run
 
     @property
     def user_agent(self) -> str:
         return f"papermine/0.2 (mailto:{self.contact_email})"
+
+    def fanout_at(self, depth: int) -> int:
+        if not self.fan_out:
+            return 0
+        return self.fan_out[min(depth, len(self.fan_out) - 1)]
 
 
 def _bool_or_str(v):
@@ -74,6 +83,9 @@ def load() -> Cfg:
         num_predict=int(_get("ollama", "num_predict", "OLLAMA_NUM_PREDICT", 8000)),
     )
     root = Path(_get("storage", "root", "PM_STORAGE_ROOT", "/mnt/sandisk/papermine"))
+    fan_raw = _RAW.get("recursion", {}).get("fan_out", [6, 4, 3, 2])
+    if isinstance(fan_raw, str):
+        fan_raw = [int(x) for x in fan_raw.replace(",", " ").split()]
     cfg = Cfg(
         ollama=ollama,
         storage_root=root,
@@ -81,6 +93,10 @@ def load() -> Cfg:
         vault_dir=root / "vault",
         db_path=root / "papermine.db",
         contact_email=_get("contact", "email", "PM_CONTACT", "anonymous@example.com"),
+        pdf_backend=_get("pdf", "backend", "PM_PDF_BACKEND", "auto"),
+        max_depth=int(_get("recursion", "max_depth", "PM_MAX_DEPTH", 1)),
+        fan_out=[int(x) for x in fan_raw],
+        max_papers=int(_get("recursion", "max_papers", "PM_MAX_PAPERS", 40)),
     )
     return cfg
 

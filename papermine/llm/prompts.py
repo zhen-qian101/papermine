@@ -114,3 +114,47 @@ Cited works:
                 "reason": str(item.get("reason", "")).strip(),
             })
     return out
+
+
+def extract_related_from_text(
+    *, title: str, summary: str, related_text: str, references_text: str, top_k: int = 8
+) -> list[dict]:
+    """Mine the most important related works directly from the paper's text.
+
+    Used when OpenAlex has no reference data (recent papers). Returns
+    [{title, theme, reason}] — titles are then resolved against OpenAlex.
+    """
+    prompt = f"""\
+You are mapping the intellectual lineage of a recent paper whose citation data is
+not yet available in databases. Using the paper's own related-work discussion and
+its reference list below, identify the {top_k} MOST IMPORTANT prior works it builds
+upon or directly contrasts with — the foundational/most-related ones, not every
+reference. Group them by theme (a short topic/methodology label).
+
+Return ONLY a JSON array of objects with keys:
+- "title": the exact paper title as it should be searched (no author/venue/year),
+- "theme": short label,
+- "reason": one line on why it matters to this paper.
+No prose.
+
+Target paper: {title}
+Summary: {summary}
+
+Related-work discussion:
+{related_text[:9000]}
+
+Reference list:
+{references_text[:12000]}
+"""
+    data = ollama.chat_json(prompt, system=_SUMMARY_SYSTEM)
+    if not isinstance(data, list):
+        return []
+    out = []
+    for item in data:
+        if isinstance(item, dict) and item.get("title"):
+            out.append({
+                "title": str(item["title"]).strip(),
+                "theme": str(item.get("theme", "Related")).strip() or "Related",
+                "reason": str(item.get("reason", "")).strip(),
+            })
+    return out

@@ -52,7 +52,7 @@ def cmd_config_check(_args) -> int:
 def cmd_add(args) -> int:
     from .pipeline import build
     try:
-        res = build.add_paper(args.title, top_k=args.related, log=lambda m: print(m))
+        res = build.add_paper(args.title, max_depth=args.depth, log=lambda m: print(m))
     except LookupError as e:
         print(f"Not found: {e}", file=sys.stderr)
         return 2
@@ -60,7 +60,8 @@ def cmd_add(args) -> int:
         print(f"Error: {e}", file=sys.stderr)
         return 1
     print(f"\nDone. {res['title']}")
-    print(f"  {res['related']} related works across themes: {', '.join(res['themes']) or '—'}")
+    print(f"  {res['papers']} papers in this run across themes: "
+          f"{', '.join(res['themes']) or '—'}")
     print(f"  note: {res['note']}")
     print(f"  Open the vault in Obsidian: {config.CFG.vault_dir}")
     return 0
@@ -146,7 +147,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     pa = sub.add_parser("add", help="add a paper by title; build summary + relation graph")
     pa.add_argument("title")
-    pa.add_argument("--related", type=int, default=8, help="max key related works (default 8)")
+    pa.add_argument("--depth", type=int, default=None,
+                    help="recursion depth (default from config; 0=just this paper)")
     pa.set_defaults(func=cmd_add)
 
     ps = sub.add_parser("show", help="show a stored paper")

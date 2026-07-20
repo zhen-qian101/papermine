@@ -41,7 +41,27 @@ def download(url: str, paper_id: str) -> Optional[Path]:
     return dest
 
 
-def extract_text(path: Path, *, max_chars: int = _MAX_CHARS) -> Optional[str]:
+_DOCLING_CONVERTER = None      # lazily built; model load is expensive
+
+
+def _docling_markdown(path: Path) -> Optional[str]:
+    """Convert a PDF to clean markdown via IBM Docling (layout/reading-order/
+    tables/formulas aware). Returns None if docling isn't available or fails."""
+    global _DOCLING_CONVERTER
+    try:
+        from docling.document_converter import DocumentConverter
+    except ImportError:
+        return None
+    try:
+        if _DOCLING_CONVERTER is None:
+            _DOCLING_CONVERTER = DocumentConverter()
+        doc = _DOCLING_CONVERTER.convert(str(path)).document
+        return doc.export_to_markdown()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _pypdf_text(path: Path, max_chars: int) -> Optional[str]:
     try:
         from pypdf import PdfReader
     except ImportError:
@@ -62,6 +82,23 @@ def extract_text(path: Path, *, max_chars: int = _MAX_CHARS) -> Optional[str]:
     return text[:max_chars] if text else None
 
 
+def extract_text(path: Path, *, max_chars: int = _MAX_CHARS) -> Optional[str]:
+    """Extract paper text using the configured backend.
+
+    'auto' prefers Docling (much cleaner for scientific PDFs) and falls back to
+    pypdf; 'docling'/'pypdf' force one. Docling output is richer, so we don't
+    truncate it as aggressively.
+    """
+    backend = CFG.pdf_backend
+    if backend in ("auto", "docling"):
+        md = _docling_markdown(path)
+        if md:
+            return md[:max_chars]
+        if backend == "docling":
+            return None
+    return _pypdf_text(path, max_chars)
+
+
 def related_work_section(text: str, *, window: int = 12_000) -> str:
     """Best-effort slice of the intro + related-work discussion for the LLM.
 
@@ -78,3 +115,20 @@ def related_work_section(text: str, *, window: int = 12_000) -> str:
             start = max(0, i - 1500)
             return text[start : start + window]
     return text[:window]
+
+
+def references_section(text: str, *, window: int = 16_000) -> str:
+    """Best-effort slice of the References/Bibliography at the end of the paper,
+    used to mine related works when OpenAlex has no reference data (recent papers).
+    """
+    if not text:
+        return ""
+    low = text.lower()
+    best = -1
+    for marker in ("\nreferences", "references\n", "\nbibliography", "bibliography\n"):
+        i = low.rfind(marker)
+        if i > best:
+            best = i
+    if best == -1:
+        return text[-window:]
+    return text[best : best + window]
