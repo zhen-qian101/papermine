@@ -210,16 +210,16 @@ def add_paper(
         linked = _cross_link_existing(conn, main)
         if linked:
             _log(f"Cross-linked into {linked} pre-existing paper(s).", log)
-
-        # write every node's note now that themes/related are settled
-        for node in nodes.values():
-            _write_note(conn, node.ing, depth=node.depth,
-                        related=node.related, themes=node.themes)
         conn.commit()
+
+    # Consolidate themes across the whole base, then (re)project the vault from
+    # the DB — this writes every note with clean, merged theme labels.
+    from . import maintain
+    tstats = maintain.consolidate_themes(log=log)
 
     return {
         "id": main.id, "title": main.title, "slug": main.slug(),
-        "papers": len(nodes), "themes": sorted(theme_members.keys()),
+        "papers": len(nodes), "themes": tstats.get("after", 0),
         "note": str(cfg.vault_dir / "papers" / f"{main.slug()}.md"),
     }
 
@@ -231,18 +231,3 @@ def _cross_link_existing(conn, main: openalex.Work) -> int:
             db.add_edge(conn, main.id, rid, "builds_on")
             n += 1
     return n
-
-
-def _write_note(conn, ing: Ingested, *, depth: int, related: list[dict],
-                themes: list[str]) -> None:
-    w = ing.work
-    path = vault.write_paper_note(
-        slug=ing.slug, title=w.title, year=w.year, authors=w.authors,
-        venue=w.venue, doi=w.doi, openalex_id=w.id, cited_by=w.cited_by,
-        depth=depth,
-        pdf_path=str(pdfmod.pdf_path(w.id)) if pdfmod.pdf_path(w.id).exists() else None,
-        contribution=ing.summary["contribution"], dataset=ing.summary["dataset"],
-        methods=ing.summary["methods"], summary=ing.summary["summary"],
-        themes=themes, related=related,
-    )
-    db.set_note_path(conn, w.id, str(path))

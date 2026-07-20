@@ -163,9 +163,53 @@ def build_parser() -> argparse.ArgumentParser:
     pg = sub.add_parser("graph", help="print the relation graph")
     pg.set_defaults(func=cmd_graph)
 
+    pc = sub.add_parser("consolidate", help="merge synonymous themes; rebuild the vault")
+    pc.set_defaults(func=cmd_consolidate)
+
+    pe = sub.add_parser("export", help="write a self-contained interactive graph.html")
+    pe.add_argument("--out", default=None, help="output path (default: <storage>/graph.html)")
+    pe.add_argument("--serve", action="store_true",
+                    help="also serve it over HTTP for SSH port-forwarding")
+    pe.add_argument("--port", type=int, default=8000)
+    pe.set_defaults(func=cmd_export)
+
     sub.add_parser("config-check", help="verify Ollama + storage").set_defaults(
         func=cmd_config_check)
     return p
+
+
+def cmd_consolidate(_args) -> int:
+    from .pipeline import maintain
+    db.init_db()
+    stats = maintain.consolidate_themes(log=lambda m: print(m))
+    print(f"Themes: {stats['before']} -> {stats['after']}")
+    return 0
+
+
+def cmd_export(args) -> int:
+    from pathlib import Path
+    from .pipeline import maintain
+    db.init_db()
+    out = maintain.export_html(Path(args.out) if args.out else None,
+                               log=lambda m: print(m))
+    if args.serve:
+        import http.server, socketserver, functools, os
+        directory = str(out.parent)
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
+        print(f"\nServing {directory} at http://localhost:{args.port}/{out.name}")
+        print(f"From your laptop:  ssh -L {args.port}:localhost:{args.port} <this-server>")
+        print(f"then open:         http://localhost:{args.port}/{out.name}   (Ctrl-C to stop)")
+        with socketserver.TCPServer(("", args.port), handler) as httpd:
+            try:
+                httpd.serve_forever()
+            except KeyboardInterrupt:
+                pass
+    else:
+        print(f"\nGraph written to: {out}")
+        print(f"View it remotely by either:")
+        print(f"  • scp it down:   scp <server>:{out} .  &&  open {out.name}")
+        print(f"  • or:            ./pm export --serve   (then SSH port-forward)")
+    return 0
 
 
 def main(argv: Optional[list[str]] = None) -> int:

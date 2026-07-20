@@ -135,6 +135,24 @@ def write_paper_note(
     return path
 
 
+def clear_theme_hubs() -> None:
+    """Remove all theme hub notes (rebuilt fresh from the DB)."""
+    d = _themes_dir()
+    for f in d.glob("*.md"):
+        f.unlink()
+
+
+def prune_papers(valid_slugs: set[str]) -> int:
+    """Delete paper notes whose slug isn't in the current DB (orphans). Returns count."""
+    d = _papers_dir()
+    n = 0
+    for f in d.glob("*.md"):
+        if f.stem not in valid_slugs:
+            f.unlink()
+            n += 1
+    return n
+
+
 def upsert_theme_note(theme: str, paper_slug: str, paper_title: str) -> Path:
     """Add a paper to a theme hub note (create if missing), avoiding duplicates."""
     tslug = theme_slug(theme)

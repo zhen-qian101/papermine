@@ -116,6 +116,48 @@ Cited works:
     return out
 
 
+def canonicalize_themes(themes: list[str]) -> dict:
+    """Merge near-duplicate theme labels into a canonical set.
+
+    Returns a mapping {raw_label -> canonical_label} covering every input label.
+    Synonyms/variants collapse to one label; genuinely distinct concepts stay
+    separate. Used to keep the graph's theme hubs from fragmenting.
+    """
+    themes = sorted({t for t in themes if t})
+    if len(themes) < 2:
+        return {t: t for t in themes}
+    listing = "\n".join(f"- {t}" for t in themes)
+    target = max(6, min(15, round(len(themes) / 3)))
+    prompt = f"""\
+Below are {len(themes)} theme/topic labels used to cluster papers in a research
+knowledge base. There are far too many — they fragment the graph. Group them into
+about {target} broader, coherent research themes so papers cluster meaningfully.
+
+Rules:
+- Merge not only exact synonyms/variants ("Fact-checking Framework" /
+  "Frameworks") but also closely related sub-topics into one broader theme
+  (e.g. "Dynamic Benchmarking", "Dynamic Adversarial Benchmarking", "Static
+  Benchmarking", "Dynamic Data Collection" -> "Benchmarking"; "Automated Fact
+  Checking", "Multi-Source Fact Checking", "Real-World Fact Checking" ->
+  "Automated Fact-Checking").
+- Keep clearly different research areas separate (e.g. "Diffusion Models" vs
+  "Fact-Checking" must not merge).
+- Prefer a clear, broad, standard label for each group.
+
+Return ONLY a JSON object mapping EVERY input label to its (broader) canonical
+label. No prose.
+
+Labels:
+{listing}
+"""
+    data = ollama.chat_json(prompt, system=_SUMMARY_SYSTEM)
+    if not isinstance(data, dict):
+        return {t: t for t in themes}
+    # Ensure every input is covered; unmapped labels map to themselves.
+    out = {t: str(data.get(t, t)).strip() or t for t in themes}
+    return out
+
+
 def extract_related_from_text(
     *, title: str, summary: str, related_text: str, references_text: str, top_k: int = 8
 ) -> list[dict]:

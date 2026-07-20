@@ -156,3 +156,20 @@ def neighbors(conn, pid: str) -> list[sqlite3.Row]:
 def is_summarized(conn, pid: str) -> bool:
     row = get_paper(conn, pid)
     return bool(row and row["summarized_at"])
+
+
+def all_themes(conn) -> list[str]:
+    return [r[0] for r in conn.execute(
+        "SELECT DISTINCT theme FROM edges WHERE theme IS NOT NULL AND theme != ''")]
+
+
+def remap_theme(conn, old: str, new: str) -> None:
+    conn.execute("UPDATE edges SET theme = ? WHERE theme = ?", (new, old))
+
+
+def all_papers(conn) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM papers").fetchall()
+
+
+def builds_on_edges(conn) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM edges WHERE rel = 'builds_on'").fetchall()
