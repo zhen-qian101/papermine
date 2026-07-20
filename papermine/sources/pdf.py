@@ -44,6 +44,12 @@ def download(url: str, paper_id: str) -> Optional[Path]:
 _DOCLING_CONVERTER = None      # lazily built; model load is expensive
 
 
+def _quiet_docling() -> None:
+    import logging
+    for name in ("docling", "docling_ibm_models", "rapidocr", "RapidOCR"):
+        logging.getLogger(name).setLevel(logging.ERROR)
+
+
 def _docling_markdown(path: Path) -> Optional[str]:
     """Convert a PDF to clean markdown via IBM Docling (layout/reading-order/
     tables/formulas aware). Returns None if docling isn't available or fails."""
@@ -54,6 +60,7 @@ def _docling_markdown(path: Path) -> Optional[str]:
         return None
     try:
         if _DOCLING_CONVERTER is None:
+            _quiet_docling()
             _DOCLING_CONVERTER = DocumentConverter()
         doc = _DOCLING_CONVERTER.convert(str(path)).document
         return doc.export_to_markdown()

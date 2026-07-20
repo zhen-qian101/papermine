@@ -15,13 +15,57 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 from ..config import CFG
 
+try:
+    import fcntl  # POSIX only; concurrency guard degrades to no-op elsewhere
+except ImportError:  # pragma: no cover
+    fcntl = None
+
 
 class OllamaError(RuntimeError):
     """User-facing, recoverable LLM failure."""
+
+
+class _CloudSlot:
+    """Cross-process semaphore over the shared cloud-model slots.
+
+    Ollama Cloud caps how many models you may run at once (plan limit). This
+    file-lock semaphore ensures ALL papermine processes together hold at most
+    ``CFG.ollama.max_concurrency`` in-flight Gemma requests, so papermine never
+    consumes more than its share and leaves the rest for your other projects.
+    The lock is held only for the duration of one request.
+    """
+
+    def __init__(self, n: int):
+        self.n = max(1, int(n))
+        self.dir = CFG.storage_root / ".locks"
+        self._fh = None
+
+    def __enter__(self):
+        if fcntl is None:
+            return self
+        self.dir.mkdir(parents=True, exist_ok=True)
+        while True:
+            for i in range(self.n):
+                fh = open(self.dir / f"gemma_slot{i}.lock", "w")
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._fh = fh
+                    return self
+                except OSError:
+                    fh.close()
+            time.sleep(0.5)  # all slots busy — wait and retry
+
+    def __exit__(self, *exc):
+        if self._fh is not None:
+            fcntl.flock(self._fh, fcntl.LOCK_UN)
+            self._fh.close()
+            self._fh = None
+        return False
 
 
 @dataclass
@@ -43,8 +87,10 @@ def _post(path: str, payload: dict, *, timeout: int, retries: int = 3) -> dict:
     for attempt in range(retries):
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+            # Hold a cloud slot only while the request is actually in flight.
+            with _CloudSlot(CFG.ollama.max_concurrency):
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:200]
             if e.code in (429, 500, 502, 503, 504):

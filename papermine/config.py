@@ -41,6 +41,7 @@ class OllamaCfg:
     think: object       # "high"/"medium"/"low" or False
     num_ctx: int
     num_predict: int
+    max_concurrency: int  # max simultaneous in-flight requests across all pm processes
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,7 @@ def load() -> Cfg:
         think=think,
         num_ctx=int(_get("ollama", "num_ctx", "OLLAMA_NUM_CTX", 32768)),
         num_predict=int(_get("ollama", "num_predict", "OLLAMA_NUM_PREDICT", 8000)),
+        max_concurrency=int(_get("ollama", "max_concurrency", "OLLAMA_MAX_CONCURRENCY", 1)),
     )
     root = Path(_get("storage", "root", "PM_STORAGE_ROOT", "/mnt/sandisk/papermine"))
     fan_raw = _RAW.get("recursion", {}).get("fan_out", [6, 4, 3, 2])
