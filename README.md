@@ -52,8 +52,24 @@ Storage (PDFs + vault + index) lives under `/mnt/sandisk/papermine/`.
 ./pm search "attention mechanism"    # full-text over the base
 ./pm graph                           # text view of the relation graph
 
-# Then open the vault in Obsidian to see the graph:
-#   /mnt/sandisk/papermine/vault
+# Maintain / visualize
+./pm consolidate                     # merge fragmented themes into broad clusters
+./pm export                          # write a self-contained interactive graph.html
+./pm export --serve                  # serve it for SSH port-forwarding (remote)
+```
+
+### Viewing the graph from a remote server
+
+Obsidian is a local GUI — it can't run "remotely". Two ways to see the graph:
+
+```bash
+# A) self-contained HTML (no Obsidian, no internet needed)
+./pm export --serve                          # on the server
+ssh -L 8000:localhost:8000 <server>          # on your laptop → open http://localhost:8000/graph.html
+#   or just:  scp <server>:/mnt/sandisk/papermine/graph.html .
+
+# B) full Obsidian: sync the markdown vault down, open it locally
+rsync -a <server>:/mnt/sandisk/papermine/vault/ ~/papermine-vault/
 ```
 
 Each `pm add`:
