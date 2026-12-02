@@ -8,15 +8,17 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/layout.mjs && tsc -b && vite build",
-    "typecheck": "tsc -b",
+    "build": "node scripts/layout.mjs && npm run types && tsc -b && vite build",
+    "typecheck": "npm run types && tsc -b",
     "lint": "oxlint",
     "preview": "vite preview",
     "fixture": "node scripts/make-fixture.mjs && node scripts/layout.mjs",
     "layout": "node scripts/layout.mjs",
     "cf:dev": "npm run build && wrangler dev",
     "cf:dry": "wrangler deploy --dry-run --outdir .wrangler-dry",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "types": "wrangler types worker/worker-configuration.d.ts --strict-vars=false",
+    "test": "node --test \"worker/**/*.test.ts\""
   },
   "dependencies": {
     "@observablehq/plot": "0.6.19",
@@ -28,6 +30,7 @@
     "graphology-communities-louvain": "2.0.2",
     "graphology-layout-forceatlas2": "0.10.1",
     "graphology-metrics": "2.4.2",
+    "jose": "6.2.18",
     "minisearch": "7.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

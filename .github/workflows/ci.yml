@@ -33,7 +33,7 @@ jobs:
         run: python -m pytest -q
 
   dashboard:
-    name: Dashboard lint, typecheck, build
+    name: Dashboard lint, typecheck, test, build
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     defaults:
@@ -51,4 +51,5 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build

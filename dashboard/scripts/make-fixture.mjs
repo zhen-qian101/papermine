@@ -601,6 +601,7 @@ function makeKbPaper(i) {
     track: trackFor(venue, tier), tier, pub_date: pub,
     url: `https://example.org/papermine-fixture/${encodeURIComponent(id)}`,
     pdf_url: chance(0.85) ? `https://example.org/papermine-fixture/${encodeURIComponent(id)}.pdf` : null,
+    pdf_key: chance(0.6) ? `${id.replace(/[^A-Za-z0-9._-]/g, "_")}.pdf` : null,
     doi: venue.scheme === "acl" ? `10.5555/fixture.${hashHex(id, 10)}` : null,
     arxiv: chance(0.3) ? `2699.${String(randint(10000, 99999))}` : null,
     openreview: ["iclr", "nips", "colm"].includes(venue.scheme) ? `fx${hashHex(id, 8)}` : null,
@@ -878,7 +879,7 @@ screening.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.provisional - a.
 
 // ---------------------------------------------------------------- order + strip internals
 papers.sort((a, b) => b.judgment.score - a.judgment.score || (b.pub_date ?? "").localeCompare(a.pub_date ?? "") || a.id.localeCompare(b.id));
-const PAPER_KEYS = ["id", "title", "authors", "venue_key", "venue", "year", "track", "tier", "pub_date", "url", "pdf_url", "doi", "arxiv", "openreview",
+const PAPER_KEYS = ["id", "title", "authors", "venue_key", "venue", "year", "track", "tier", "pub_date", "url", "pdf_url", "pdf_key", "doi", "arxiv", "openreview",
   "abstract", "judgment", "llm_judgment", "screen", "summary", "datasets", "methods", "frameworks", "cites", "cited_by", "core_refs", "ref_count", "added_at"];
 const outPapers = papers.map((p) => Object.fromEntries(PAPER_KEYS.map((k) => [k, p[k]])));
 const WORK_KEYS = ["key", "title", "year", "venue", "doi", "arxiv", "url", "cited_by_global", "kb_in_degree", "citing", "key_mentions", "in_kb"];

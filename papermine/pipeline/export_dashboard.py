@@ -20,7 +20,10 @@ Rules implemented here:
   score ≥ 2 papers, or ≥ 2 when flagged key by the LLM; cap 200); a work that
   is itself a KB paper sets ``in_kb`` and edges point at the paper id;
 * funnel stages and venue stats come from DB counts, models from ``CFG``, the
-  judge name from the curated judgments.
+  judge name from the curated judgments;
+* ``pdf_key`` = the paper's object key in the private R2 bucket when
+  ``pm pdfs push`` uploaded it (the dashboard opens it at ``/pdf/<key>``, behind
+  Cloudflare Access), else null.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ from ..config import CFG
 from ..llm import prompts_v2
 from ..sources.venues._text import norm_title
 from ..store import db
-from . import cite, contract
+from . import cite, contract, r2
 
 FILES = contract.FILES
 _ROLE_RANK = {"new": 3, "curated": 2, "existing": 1, "unknown": 0}
@@ -372,6 +375,7 @@ def _citations(st: _State) -> tuple[dict, dict, dict, list[dict]]:
 
 def build_papers(st: _State, cites, cited_by, core_refs) -> list[dict]:
     out = []
+    in_r2 = r2.uploaded_keys()  # PDFs in the private bucket (served at /pdf/<key> behind Access)
     for pid in st.kb:
         rec = st.corpus[pid]
         h = st.hits.get(pid) or {}
@@ -384,7 +388,9 @@ def build_papers(st: _State, cites, cited_by, core_refs) -> list[dict]:
             "venue_key": rec["venue_key"], "venue": rec["venue_name"],
             "year": _year(rec, st.venue_year), "track": _opt_str(rec.get("track")), "tier": tier,
             "pub_date": _opt_str(rec.get("pub_date")), "url": _paper_url(rec),
-            "pdf_url": _http(rec.get("pdf_url")), "doi": _norm_doi(rec.get("doi")),
+            "pdf_url": _http(rec.get("pdf_url")),
+            "pdf_key": (k if (k := r2.pdf_key(pid)) in in_r2 else None),
+            "doi": _norm_doi(rec.get("doi")),
             "arxiv": _opt_str(rec.get("arxiv_id")), "openreview": _opt_str(rec.get("openreview_id")),
             "abstract": _opt_str(rec.get("abstract")),
             "judgment": _judgment(st.finals[pid], st.variant_keys),

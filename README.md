@@ -106,7 +106,9 @@ outranks glm, and a full-text judgment outranks an abstract one
 `pm fetch` downloads PDFs for papers with final score >= 2 from the venue (or its
 camera-ready proceedings, or arXiv); if those fail it looks the title up on OpenAlex and
 Semantic Scholar for an open-access copy. OpenReview-only papers cannot be downloaded
-anonymously. `pm summarize`
+anonymously. `pm pdfs push` ([pipeline/r2.py](papermine/pipeline/r2.py)) copies new or
+changed PDFs to a private Cloudflare R2 bucket (see [Private PDFs](#private-pdfs)).
+`pm summarize`
 ([pipeline/summarize.py](papermine/pipeline/summarize.py),
 [llm/prompts_v2.py](papermine/llm/prompts_v2.py)) extracts the PDF text (pypdf, or IBM
 Docling when installed), keeps up to 110k characters of body plus 25k characters of the
@@ -143,12 +145,36 @@ Everything papermine downloads or generates lives under the storage root
   cache/           HTTP response cache (venue dumps, OpenAlex, OpenReview)
   exports/         judge export files
   logs/            long-run logs
+  r2-manifest.json PDFs already copied to the private R2 bucket (key, sha256, size)
   vault/           Obsidian vault of the `pm add` tool (below)
 ```
 
 The repository holds code, the topic definitions, curated judgments (`kb/`) and the
-dashboard snapshot (`dashboard/public/data/`). PDFs are not committed; the dashboard
-links to each paper's publisher page and PDF URL.
+dashboard snapshot (`dashboard/public/data/`). PDFs are never committed or public.
+
+### Private PDFs
+
+The PDFs live locally and in a private R2 bucket, `papermine-pdfs`: no public r2.dev URL
+and no custom domain. The dashboard Worker
+([dashboard/worker/](dashboard/worker/)) serves `/pdf/<key>` from the bucket only when the
+request carries a valid Cloudflare Access token for the PDF application. The Worker checks
+the token's signature, issuer, audience and expiry itself, so preview URLs and a removed or
+misconfigured Access app fail closed. A paper's page shows "PDF (private copy)" when its
+PDF is in the bucket. Other visitors are sent to the Access sign-in page and can still use
+the links to the source.
+
+Setup (once):
+
+1. `npx wrangler r2 bucket create papermine-pdfs` (in `dashboard/`), then `./pm pdfs push`.
+   It uploads with the local wrangler login and records each upload in
+   `r2-manifest.json`; re-running uploads only new or changed files.
+2. In Cloudflare Zero Trust, add a self-hosted Access application for
+   `papermine-dashboard.<subdomain>.workers.dev/pdf` with an Allow policy for your
+   e-mail address.
+3. Put the team domain (`https://<team>.cloudflareaccess.com`) and the application's AUD
+   tag into `vars` in [dashboard/wrangler.jsonc](dashboard/wrangler.jsonc) and deploy.
+   Until both are set, `/pdf/*` answers 503.
+4. Re-export the dashboard (`./pm dashboard claim-verification`) so papers get their `pdf_key`.
 
 ## Configuration
 

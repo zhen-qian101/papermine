@@ -23,6 +23,8 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
 const isStr = (v: unknown): v is string => typeof v === "string";
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const strOrNull = (v: unknown): string | null => (isStr(v) ? v : null);
+/** Same rule as the Worker's /pdf/<key> route (worker/pdf.ts). */
+const PDF_KEY = /^[A-Za-z0-9._-]{1,200}\.pdf$/;
 const numOrNull = (v: unknown): number | null => (isNum(v) ? v : null);
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isStr) : []);
 
@@ -153,6 +155,7 @@ export function checkPapers(data: unknown): Checked<Paper> {
       pub_date: strOrNull(row.pub_date),
       url: strOrNull(row.url),
       pdf_url: strOrNull(row.pdf_url),
+      pdf_key: isStr(row.pdf_key) && PDF_KEY.test(row.pdf_key) ? row.pdf_key : null,
       doi: strOrNull(row.doi),
       arxiv: strOrNull(row.arxiv),
       openreview: strOrNull(row.openreview),

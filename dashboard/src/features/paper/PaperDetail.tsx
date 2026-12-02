@@ -202,7 +202,7 @@ function Detail({ paper: p, mode }: PaperDetailProps) {
           </dd>
           <dt>References resolved</dt><dd className="tnum text-ink-2">{p.ref_count === null ? "not resolved" : fmtInt(p.ref_count)}</dd>
         </dl>
-        <p className="mt-3">AI-written text can be wrong. Check claims against the paper itself; PDFs are linked at their source, never re-hosted here.</p>
+        <p className="mt-3">AI-written text can be wrong. Check claims against the paper itself. The private PDF copy opens only for the owner after signing in through Cloudflare Access; otherwise use the links to the source.</p>
       </footer>
     </article>
   );

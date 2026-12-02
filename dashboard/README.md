@@ -6,7 +6,9 @@ datasets and methods it uses, and what changed since your last visit.
 
 It is a Vite + React single-page app. Everything it shows comes from the JSON snapshot in
 `public/data/`; the browser makes no other network requests. It is hosted on Cloudflare
-Workers Static Assets (assets only, no Worker code).
+Workers Static Assets. A small Worker ([worker/](worker/)) runs only for `/pdf/*`: it
+serves PDFs from the private R2 bucket `papermine-pdfs` to visitors with a valid
+Cloudflare Access token (see "Private PDFs" in the [top-level README](../README.md#private-pdfs)).
 
 ## Requirements
 
@@ -71,15 +73,18 @@ deploys automatically (see below). Note that `npm run fixture` overwrites `publi
 `main` that changes `dashboard/**`, and on a manual run (Actions tab, "Deploy dashboard",
 Run workflow). It needs two repository secrets:
 
-- `CLOUDFLARE_API_TOKEN`: an API token with the *Edit Cloudflare Workers* template permissions.
+- `CLOUDFLARE_API_TOKEN`: an API token with the *Edit Cloudflare Workers* template permissions
+  (the template also grants *Workers R2 Storage: Edit*, for the `PDFS` bucket binding).
 - `CLOUDFLARE_ACCOUNT_ID`: your account id (Workers & Pages overview, right-hand column).
 
 Without the token the workflow still builds and then skips the deploy with a notice.
 
 **Manual:** `npx wrangler login` once, then `npm run deploy`. The site appears at
 `https://papermine-dashboard.<your-subdomain>.workers.dev`. Settings are in
-`wrangler.jsonc` (worker name, SPA fallback); response headers (cache rules, CSP) are in
-`public/_headers`.
+`wrangler.jsonc` (worker name, SPA fallback, R2 binding, Access team domain and AUD tag);
+response headers for the static files (cache rules, CSP) are in `public/_headers`.
+`npm test` runs the Worker tests (Node's test runner); `npm run types` regenerates the
+Worker's binding types from `wrangler.jsonc`.
 
 `.github/workflows/ci.yml` runs the Python tests and the dashboard lint, typecheck and
 build on every push and pull request.

@@ -1,6 +1,7 @@
 """Knowledge-base commands: ``pm fetch | summarize | cite | dashboard | run``.
 
     pm fetch [TOPIC] [--venue KEY] [--min-score 2] [--limit N] [--id PID ...]
+    pm pdfs push [--dry-run] [--limit N] [--bucket NAME]  copy PDFs to the private R2 bucket
     pm summarize [TOPIC] [--venue KEY] [--min-score 2] [--limit N] [--force] [--id PID ...]
     pm cite TOPIC [--min-score 2] [--id PID ...] [--no-s2] [--force] [--max-title-searches N]
     pm dashboard TOPIC [--out DIR] [--no-check]      export the dashboard JSON (+ validate)
@@ -68,6 +69,17 @@ def cmd_fetch(args) -> int:
     stats = fetch(args.topic, venue_key=args.venue, min_score=args.min_score, limit=args.limit,
                   ids=args.ids)
     return 0 if stats["failed"] == 0 or stats["downloaded"] + stats["have"] > 0 else 1
+
+
+def cmd_pdfs(args) -> int:
+    from ..pipeline.r2 import push_pdfs
+
+    try:
+        stats = push_pdfs(args.bucket, dry_run=args.dry_run, limit=args.limit)
+    except RuntimeError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    return 0 if stats["failed"] == 0 else 1
 
 
 def cmd_summarize(args) -> int:
@@ -203,6 +215,16 @@ def register(sub) -> None:
     _selection_args(p)
     p.add_argument("--limit", type=int, default=None)
     p.set_defaults(func=cmd_fetch)
+
+    from ..pipeline.r2 import DEFAULT_BUCKET
+
+    p = sub.add_parser("pdfs", help="private PDF storage (Cloudflare R2)")
+    psub = p.add_subparsers(dest="pdfs_cmd", required=True)
+    pp = psub.add_parser("push", help="upload new/changed PDFs to the private R2 bucket")
+    pp.add_argument("--bucket", default=DEFAULT_BUCKET)
+    pp.add_argument("--dry-run", action="store_true", help="only count what would be uploaded")
+    pp.add_argument("--limit", type=int, default=None)
+    pp.set_defaults(func=cmd_pdfs)
 
     p = sub.add_parser("summarize",
                        help="structured full-paper summaries (glm) for a topic / venue / ids")

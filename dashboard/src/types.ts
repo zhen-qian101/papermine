@@ -20,7 +20,7 @@ export interface VenueStat { key: string; label: string; year: number; family: '
 export interface Paper {
   id: string; title: string; authors: string[]; venue_key: string; venue: string; year: number;
   track: string | null; tier: 'main' | 'findings' | 'demo' | 'industry' | 'journal' | 'workshop' | 'other';
-  pub_date: string | null; url: string | null; pdf_url: string | null; doi: string | null; arxiv: string | null; openreview: string | null;
+  pub_date: string | null; url: string | null; pdf_url: string | null; pdf_key: string | null; doi: string | null; arxiv: string | null; openreview: string | null;
   abstract: string | null;
   judgment: Judgment;                 // final (Claude if present)
   llm_judgment: Judgment | null;      // glm pre-screen, if any

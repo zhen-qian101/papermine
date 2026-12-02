@@ -36,7 +36,7 @@ const STEPS: { title: string; body: string; who: string; cmd: string }[] = [
   },
   {
     title: "Full-paper summaries",
-    body: "For papers scored 2 or 3, the PDF is downloaded from the venue, arXiv or another open-access copy (never re-hosted here), converted to text, and summarised by glm-5.3-flash into a fixed structure: TL;DR, problem, contribution, methodology, method family, pipeline stages, datasets with their role (new, existing or curated), frameworks, results, limitations and key references with intent and stance. When no PDF is available the summary is written from the abstract and marked as such.",
+    body: "For papers scored 2 or 3, the PDF is downloaded from the venue, arXiv or another open-access copy, kept in a private Cloudflare R2 bucket that only the owner can open after signing in through Cloudflare Access (never public), converted to text, and summarised by glm-5.3-flash into a fixed structure: TL;DR, problem, contribution, methodology, method family, pipeline stages, datasets with their role (new, existing or curated), frameworks, results, limitations and key references with intent and stance. When no PDF is available the summary is written from the abstract and marked as such.",
     who: "glm-5.3-flash, up to 110k characters of body text",
     cmd: "pm fetch, pm summarize",
   },

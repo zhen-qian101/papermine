@@ -4,9 +4,23 @@
   // Must be <= the newest date the pinned wrangler's bundled workerd supports
   // (wrangler 4.165.0 -> 2026-11-25), or `wrangler dev` refuses to start.
   "compatibility_date": "2026-11-18",
+  // The Worker only runs for /pdf/* (run_worker_first); everything else is the
+  // static SPA served straight from ./dist without invoking it.
+  "main": "worker/index.ts",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/pdf", "/pdf/*"]
+  },
+  // Private bucket (no r2.dev URL, no custom domain): PDFs are reachable only
+  // through the Worker, which requires a valid Cloudflare Access JWT.
+  "r2_buckets": [{ "binding": "PDFS", "bucket_name": "papermine-pdfs" }],
+  "vars": {
+    // Zero Trust team domain, e.g. "https://<team>.cloudflareaccess.com", and the
+    // Access application's AUD tag. Empty = /pdf/* answers 503 (fails closed).
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
   },
   "workers_dev": true,
   // Required (may be empty) for `wrangler preview` / Workers Previews.

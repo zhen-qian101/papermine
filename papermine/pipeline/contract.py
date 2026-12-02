@@ -96,8 +96,8 @@ SUMMARY = obj({
 PAPER = obj({
     "id": STR, "title": STR, "authors": lst(STR), "venue_key": STR, "venue": STR, "year": NUM,
     "track": nul(STR), "tier": enum(*TIERS), "pub_date": nul(STR), "url": nul(STR),
-    "pdf_url": nul(STR), "doi": nul(STR), "arxiv": nul(STR), "openreview": nul(STR),
-    "abstract": nul(STR), "judgment": JUDGMENT, "llm_judgment": nul(JUDGMENT),
+    "pdf_url": nul(STR), "pdf_key": nul(STR), "doi": nul(STR), "arxiv": nul(STR),
+    "openreview": nul(STR), "abstract": nul(STR), "judgment": JUDGMENT, "llm_judgment": nul(JUDGMENT),
     "screen": obj({"provisional": NUM, "variant_hits": lst(STR), "name_hits": lst(STR)}),
     "summary": nul(SUMMARY),
     "datasets": lst(obj({"name": STR, "role": enum(*ROLES)})),

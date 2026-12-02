@@ -405,3 +405,15 @@ def test_cli_run_orchestrates_steps(kbdb, tmp_path, monkeypatch, capsys):
     assert steps[3][2] == {"min_score": 2, "limit": 5}
     assert contract.validate_dashboard_dir(out) == []
     assert "pm judge import" in capsys.readouterr().out
+
+
+def test_pdf_key_only_for_pdfs_in_the_private_bucket(kbdb, tmp_path, pm_env):
+    # `pm pdfs push` records uploads in <storage>/r2-manifest.json
+    from papermine.pipeline import r2
+    r2.manifest_path().parent.mkdir(parents=True, exist_ok=True)
+    r2.manifest_path().write_text(json.dumps(
+        {"acl_1.pdf": {"sha256": "0" * 64, "bytes": 10, "uploaded_at": "2026-12-03T00:00:00Z"}}))
+    _, _, files = export(tmp_path)
+    by_id = {p["id"]: p for p in files["papers.json"]}
+    assert by_id["acl:1"]["pdf_key"] == "acl_1.pdf"
+    assert by_id["pmlr:x"]["pdf_key"] is None and by_id["acl:2"]["pdf_key"] is None

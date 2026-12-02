@@ -128,10 +128,16 @@ export function openreviewUrl(id: string | null | undefined): string | null {
   return `https://openreview.net/forum?id=${encodeURIComponent(id.trim())}`;
 }
 
-/** External links for a paper, in display order, already sanitised. */
-export function paperLinks(p: Pick<Paper, "url" | "pdf_url" | "doi" | "arxiv" | "openreview">): { label: string; href: string }[] {
+/** The private copy of a paper's PDF, served by this site's Worker behind Cloudflare Access. */
+export function privatePdfUrl(key: string | null | undefined): string | null {
+  return key && /^[A-Za-z0-9._-]{1,200}\.pdf$/.test(key) ? `/pdf/${encodeURIComponent(key)}` : null;
+}
+
+/** Links for a paper, in display order, already sanitised. */
+export function paperLinks(p: Pick<Paper, "url" | "pdf_url" | "pdf_key" | "doi" | "arxiv" | "openreview">): { label: string; href: string }[] {
   const out: { label: string; href: string }[] = [];
   const add = (label: string, href: string | null) => { if (href && !out.some((l) => l.href === href)) out.push({ label, href }); };
+  add("PDF (private copy)", privatePdfUrl(p.pdf_key));
   add("Paper page", safeUrl(p.url));
   add("PDF at source", safeUrl(p.pdf_url));
   add("DOI", doiUrl(p.doi));
