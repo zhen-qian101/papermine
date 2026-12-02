@@ -89,6 +89,12 @@ that glm scored 0, for a second look.
 
 glm's triage is a first opinion. The final decision is a curated judgment made by Claude
 in a review session, stored in [kb/](kb/) as JSONL and loaded with `pm judge import`.
+Every paper glm flagged, and every keyword hit glm scored 0, is judged in batches: a
+blind judge sees only the title and abstract, then a skeptical reviewer compares that
+verdict with glm's and the keyword evidence and revises it where needed. Borderline
+cases (score 2-3 without high confidence, and any paper where glm and the judgment fall
+on different sides of the relevance line) go to a panel of three independent judges, and
+the median vote is kept.
 Each judgment records a 0-3 score, the variants, dataset / methodology / framework
 sub-scores, the datasets, methods and frameworks named in the paper, the evidence
 modality, the domain, and a rationale. When a paper has several judgments, a curated one
@@ -97,7 +103,10 @@ outranks glm, and a full-text judgment outranks an abstract one
 
 ### 4. Full-paper summaries
 
-`pm fetch` downloads PDFs for papers with final score >= 2. `pm summarize`
+`pm fetch` downloads PDFs for papers with final score >= 2 from the venue (or its
+camera-ready proceedings, or arXiv); if those fail it looks the title up on OpenAlex and
+Semantic Scholar for an open-access copy. OpenReview-only papers cannot be downloaded
+anonymously. `pm summarize`
 ([pipeline/summarize.py](papermine/pipeline/summarize.py),
 [llm/prompts_v2.py](papermine/llm/prompts_v2.py)) extracts the PDF text (pypdf, or IBM
 Docling when installed), keeps up to 110k characters of body plus 25k characters of the

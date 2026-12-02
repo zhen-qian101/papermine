@@ -30,13 +30,13 @@ const STEPS: { title: string; body: string; who: string; cmd: string }[] = [
   },
   {
     title: "Final relevance judgment",
-    body: "Claude judges every candidate (each paper glm flagged, plus the keyword hits glm rejected) against a written rubric and scores three dimensions from 0 to 3: D (does it introduce or use a claim verification dataset), M (is its method claim, evidence, verdict over scientific evidence) and F (is it an end-to-end verification system). The final score follows from those and from whether the evidence is scientific. A first judge sees only the title and abstract; a second, skeptical reviewer also sees glm's opinion and the keyword hits and corrects clear errors. The judgments are committed to the repository and imported, so every score is reviewable.",
+    body: "Claude judges every candidate (each paper glm flagged, plus the keyword hits glm rejected) against a written rubric and scores three dimensions from 0 to 3: D (does it introduce or use a claim verification dataset), M (is its method claim, evidence, verdict over scientific evidence) and F (is it an end-to-end verification system). The final score follows from those and from whether the evidence is scientific. A first judge sees only the title and abstract; a second, skeptical reviewer also sees glm's opinion and the keyword hits and corrects clear errors. Borderline papers (relevant but not judged with high confidence, or where glm and the judgment disagree about relevance) are re-decided by a panel of three independent judges, and the median vote is kept. The judgments are committed to the repository and imported, so every score is reviewable.",
     who: "claude-opus-5-5, rubric below",
     cmd: "pm judge export / pm judge import",
   },
   {
     title: "Full-paper summaries",
-    body: "For papers scored 2 or 3, the PDF is downloaded from the venue (never re-hosted here), converted to text, and summarised by glm-5.3-flash into a fixed structure: TL;DR, problem, contribution, methodology, method family, pipeline stages, datasets with their role (new, existing or curated), frameworks, results, limitations and key references with intent and stance. When no PDF is available the summary is written from the abstract and marked as such.",
+    body: "For papers scored 2 or 3, the PDF is downloaded from the venue, arXiv or another open-access copy (never re-hosted here), converted to text, and summarised by glm-5.3-flash into a fixed structure: TL;DR, problem, contribution, methodology, method family, pipeline stages, datasets with their role (new, existing or curated), frameworks, results, limitations and key references with intent and stance. When no PDF is available the summary is written from the abstract and marked as such.",
     who: "glm-5.3-flash, up to 110k characters of body text",
     cmd: "pm fetch, pm summarize",
   },
