@@ -418,20 +418,28 @@ def _fetch_metadata(ctx: _Ctx, keys: list[str], kb_titles: dict[str, str]) -> No
         ctx.say(f"  ! OpenAlex metadata batch failed: {e}")
         return
     conn = ctx.conn
+    # Map DOIs / arXiv ids to corpus ids in one read pass BEFORE the first write:
+    # a per-work `lower(doi) = ?` lookup cannot use the index, and ~1k full scans
+    # inside the write transaction held the DB lock past other processes' busy
+    # timeout (a concurrent `pm summarize` failed with "database is locked").
+    by_doi: dict[str, str] = {}
+    by_arxiv: dict[str, str] = {}
+    for pid_, doi_, aid_ in conn.execute(
+            "SELECT id, doi, arxiv_id FROM corpus WHERE doi IS NOT NULL OR arxiv_id IS NOT NULL "
+            "ORDER BY id"):
+        d_ = openalex.norm_doi(doi_)
+        if d_:
+            by_doi.setdefault(d_, pid_)
+        if aid_:
+            by_arxiv.setdefault(aid_, pid_)
     for key in keys:
         w = got.get(key)
         if not w:
             continue
         doi = openalex.norm_doi(w.doi)
-        pid = None
-        if doi:
-            row = conn.execute("SELECT id FROM corpus WHERE lower(doi) = ? ORDER BY id LIMIT 1",
-                               (doi,)).fetchone()
-            pid = row[0] if row else None
+        pid = by_doi.get(doi) if doi else None
         if pid is None and w.arxiv_id:
-            row = conn.execute("SELECT id FROM corpus WHERE arxiv_id = ? ORDER BY id LIMIT 1",
-                               (w.arxiv_id,)).fetchone()
-            pid = row[0] if row else None
+            pid = by_arxiv.get(w.arxiv_id)
         if pid is None:
             pid = kb_titles.get(norm_title(w.title))
         db.upsert_work(conn, {"key": key, "title": w.title, "year": w.year, "venue": w.venue,

@@ -141,6 +141,21 @@ def test_resolution_paths_and_refs(world, oa, no_s2):
     assert stats["resolved_doi"] == 3 and stats["resolved_title"] == 1
 
 
+def test_cited_works_link_to_corpus_by_doi_and_arxiv(world, oa, no_s2):
+    """Cited works that are corpus papers get their corpus id, matched by normalised
+    DOI (case and doi.org prefix ignored) or arXiv id, from one read pass."""
+    c = world
+    add_paper(c, "acl:S", "SciFact: Fact or Fiction", None, doi="https://doi.org/10.1/W1")
+    add_paper(c, "or:M", "MultiVerS", None, arxiv="2112.01640")
+    c.commit()
+    oa.meta["W3"] = W("W3", "MultiVerS: Improving scientific claim verification with weak supervision",
+                      year=2022, cited_by=150, arxiv="2112.01640")
+    cite.cite(TOPIC, log=lambda m: None)
+    assert db.get_work(c, "W1")["paper_id"] == "acl:S"
+    assert db.get_work(c, "W3")["paper_id"] == "or:M"
+    assert db.get_work(c, "W2")["paper_id"] is None
+
+
 def test_title_lookup_prefers_exact_match_with_most_refs(oa):
     oa.title_results["Some Title"] = [raw("W1", "Some title", refs=["X"]),
                                       raw("W2", "Some Title!", refs=["X", "Y"]),
