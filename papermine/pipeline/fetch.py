@@ -4,7 +4,9 @@
 (:func:`papermine.store.db.final_scores`) is ≥ ``min_score``; ``venue_key`` limits
 to (or, without a topic, selects all of) one venue; ``ids`` selects explicit
 corpus ids. For each paper it resolves a PDF URL (``pdf_url`` →
-:func:`papermine.sources.venues.resolve_pdf_url` → arXiv), downloads it with
+:func:`papermine.sources.venues.resolve_pdf_url` → arXiv; when all of those fail,
+open-access copies found by title on OpenAlex, then arXiv via Semantic Scholar),
+downloads it with
 :func:`papermine.net.download_file` (per-host politeness, atomic write, CRC32
 check when ``ext.crc32`` is known) to ``CFG.pdf_dir/<safe id>.pdf`` and records
 ``pdf_path``. Already-downloaded valid files are skipped, so runs are resumable.
@@ -113,11 +115,48 @@ def _candidates(rec: dict) -> list[tuple[str, Optional[str]]]:
     return out
 
 
+def _fallback_urls(rec: dict) -> Iterable[str]:
+    """Open-access copies found by title, tried only after the venue's own URLs fail
+    (e.g. a pre-proceedings page without a PDF yet): OpenAlex locations first, then
+    arXiv via a Semantic Scholar title match. Lazy, so a hit stops further lookups.
+    Both lookups gate on title similarity; OpenReview PDFs are skipped (anonymous
+    downloads are challenged)."""
+    from ..sources import openalex, semanticscholar
+    from ..sources.venues import arxiv
+
+    title = rec.get("title") or ""
+    if not title:
+        return
+    try:
+        work = openalex.resolve_title(title, threshold=0.9)
+    except Exception as e:  # noqa: BLE001 - best effort (quota, network)
+        print(f"  ! OpenAlex lookup failed for {rec['id']}: {e}", flush=True)
+        work = None
+    for u in (work.pdf_urls if work else []):
+        if "openreview.net" not in u:
+            yield u
+    try:
+        aid = arxiv.normalize(semanticscholar.arxiv_id(semanticscholar.match_title(title)))
+    except net.NetError:
+        aid = None
+    if aid:
+        yield arxiv.pdf_url(aid)
+
+
 def fetch_one(rec: dict) -> Optional[Path]:
     """Download one paper's PDF (no DB write). Returns the path or None."""
     dest = pdf_dest(rec["id"])
+    tried: set[str] = set()
     for url, crc in _candidates(rec):
+        tried.add(url)
         p = net.download_file(url, dest, expect_pdf=True, crc32=crc)
+        if p:
+            return p
+    for url in _fallback_urls(rec):
+        if url in tried:
+            continue
+        tried.add(url)
+        p = net.download_file(url, dest, expect_pdf=True)
         if p:
             return p
     return None

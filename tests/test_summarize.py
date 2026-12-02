@@ -410,6 +410,7 @@ def test_fetch_downloads_resumes_and_checks_crc(pm_env, pm_db, monkeypatch):
         return None
     monkeypatch.setattr(net, "download_file", download_file)
     monkeypatch.setattr(venues, "resolve_pdf_url", lambda rec: rec.get("pdf_url"))
+    monkeypatch.setattr(fetch_mod, "_fallback_urls", lambda rec: iter(()))
     stats = fetch_mod.fetch("cv", log=lambda m: None)
     assert stats == {"selected": 3, "have": 0, "downloaded": 2, "failed": 1,
                      "seconds": stats["seconds"]}
@@ -425,3 +426,53 @@ def test_fetch_downloads_resumes_and_checks_crc(pm_env, pm_db, monkeypatch):
     calls.clear()
     fetch_mod.fetch(ids=["or:4"], log=lambda m: None)
     assert calls == [("https://x.org/4.pdf", "or_4.pdf", None)]
+
+
+def test_fetch_falls_back_to_title_lookup_when_venue_pdf_is_dead(pm_env, pm_db, monkeypatch):
+    """A dead pre-proceedings PDF URL -> OpenAlex OA copies (OpenReview skipped) ->
+    arXiv via Semantic Scholar; each URL is tried once and the first hit wins."""
+    from papermine import net
+    from papermine.pipeline import fetch as fetch_mod
+    from papermine.sources import openalex, semanticscholar, venues
+
+    c = pm_db
+    db.upsert_corpus(c, {"id": "or:5", "venue_key": "colm-2025", "venue_name": "COLM 2025",
+                         "title": "FacTool", "pdf_url": "https://proceedings.colm.cc/dead.pdf"})
+    db.upsert_judgment(c, "cv", "or:5", judge="claude-opus-5-5", score=2)
+    c.commit()
+    calls = []
+
+    def download_file(url, dest, *, expect_pdf=True, crc32=None, **kw):
+        calls.append(url)
+        if url == "https://arxiv.org/pdf/2307.13528":
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"%PDF-1.7\n" + b"z" * 2048 + b"\n%%EOF\n")
+            return dest
+        return None
+
+    monkeypatch.setattr(net, "download_file", download_file)
+    monkeypatch.setattr(venues, "resolve_pdf_url", lambda rec: rec.get("pdf_url"))
+    work = types.SimpleNamespace(pdf_urls=["https://openreview.net/pdf?id=x",
+                                           "https://proceedings.colm.cc/dead.pdf",
+                                           "https://example.org/oa.pdf"])
+    monkeypatch.setattr(openalex, "resolve_title", lambda title, threshold: work)
+    monkeypatch.setattr(semanticscholar, "match_title",
+                        lambda title: {"externalIds": {"ArXiv": "2307.13528"}})
+    stats = fetch_mod.fetch("cv", log=lambda m: None)
+    assert stats["downloaded"] == 1 and stats["failed"] == 0
+    assert calls == ["https://proceedings.colm.cc/dead.pdf", "https://example.org/oa.pdf",
+                     "https://arxiv.org/pdf/2307.13528"]
+
+    # OpenAlex down and no arXiv match: reported as failed, no crash
+    db.upsert_corpus(c, {"id": "or:6", "venue_key": "colm-2025", "venue_name": "COLM 2025",
+                         "title": "Six", "pdf_url": "https://proceedings.colm.cc/dead6.pdf"})
+    db.upsert_judgment(c, "cv", "or:6", judge="claude-opus-5-5", score=2)
+    c.commit()
+
+    def boom(title, threshold):
+        raise openalex.OpenAlexError("down")
+    monkeypatch.setattr(openalex, "resolve_title", boom)
+    monkeypatch.setattr(semanticscholar, "match_title", lambda title: None)
+    calls.clear()
+    stats = fetch_mod.fetch("cv", log=lambda m: None)
+    assert stats["failed"] == 1 and calls == ["https://proceedings.colm.cc/dead6.pdf"]
