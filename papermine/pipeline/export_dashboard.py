@@ -555,6 +555,8 @@ def build_meta(st: _State, papers, works, edges, screening) -> dict:
                    and (pw.get("openalex_id") or pw.get("s2_id")))
     judge = _judge_name(st)
     tri = db.triage_counts(st.conn, st.topic)
+    triage_scope = ("every paper" if tri["total"] >= corpus_n
+                    else f"{tri['total']:,} of {corpus_n:,} papers so far")
     counts = {"corpus": corpus_n, "venues": venues_n, "candidates": len(screening),
               "llm_screened": len(st.auto), "judged": judged, "score3": sc.get(3, 0),
               "score2": sc.get(2, 0), "score1": sc.get(1, 0),
@@ -563,8 +565,8 @@ def build_meta(st: _State, papers, works, edges, screening) -> dict:
     funnel = [
         {"stage": "Corpus", "count": corpus_n, "note": f"{venues_n} venue editions"},
         {"stage": "Semantic triage", "count": tri["total"],
-         "note": f"{CFG.models.screen} read every paper's title + abstract; "
-                 f"{tri['total'] - tri['by_score'][0]} flagged as possibly relevant"},
+         "note": f"{CFG.models.screen} read the title + abstract of {triage_scope}; "
+                 f"{tri['total'] - tri['by_score'][0]:,} flagged as possibly relevant"},
         {"stage": "Candidates", "count": len(screening),
          "note": "flagged by the semantic triage, plus keyword hits kept as a recall "
                  "cross-check and any judged paper"},

@@ -1,0 +1,58 @@
+# Publishes the dashboard (dashboard/dist, a static SPA) to Cloudflare Workers Static
+# Assets when dashboard files change on main, or on a manual run.
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN   token with "Workers Scripts: Edit" on the account
+#   CLOUDFLARE_ACCOUNT_ID  the Cloudflare account id
+# Without the token the build still runs and the deploy step is skipped with a notice.
+name: Deploy dashboard
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "dashboard/**"
+      - ".github/workflows/deploy-dashboard.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# one deploy at a time; a newer push waits instead of cancelling a half-finished upload
+concurrency:
+  group: deploy-dashboard
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    env:
+      HAS_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: dashboard/.nvmrc
+          package-manager-cache: false # job holds deploy secrets: no shared cache
+      - run: npm ci
+      - run: npm run build
+      - name: Deploy skipped (no Cloudflare token)
+        if: env.HAS_CF_TOKEN != 'true'
+        run: |
+          echo "::notice title=Deploy skipped::CLOUDFLARE_API_TOKEN is not set, so the dashboard was built but not deployed. Add the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to enable deploys."
+      - name: Deploy to Cloudflare Workers
+        if: env.HAS_CF_TOKEN == 'true'
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: dashboard # uses the wrangler pinned in dashboard/package-lock.json
+          command: deploy

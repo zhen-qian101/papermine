@@ -1,0 +1,50 @@
+{
+  "name": "papermine-dashboard",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/layout.mjs && tsc -b && vite build",
+    "typecheck": "tsc -b",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "fixture": "node scripts/make-fixture.mjs && node scripts/layout.mjs",
+    "layout": "node scripts/layout.mjs",
+    "cf:dev": "npm run build && wrangler dev",
+    "cf:dry": "wrangler deploy --dry-run --outdir .wrangler-dry",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "@observablehq/plot": "0.6.19",
+    "@react-sigma/core": "6.0.0",
+    "@tanstack/react-table": "8.21.3",
+    "@tanstack/react-virtual": "3.14.26",
+    "cmdk": "1.1.1",
+    "graphology": "0.26.0",
+    "graphology-communities-louvain": "2.0.2",
+    "graphology-layout-forceatlas2": "0.10.1",
+    "graphology-metrics": "2.4.2",
+    "minisearch": "7.2.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.2",
+    "sigma": "4.0.6"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "graphology-types": "0.24.8",
+    "oxlint": "1.94.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "wrangler": "4.165.0"
+  }
+}

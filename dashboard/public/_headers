@@ -1,0 +1,19 @@
+# Cloudflare Workers Static Assets header rules (copied into dist/ by Vite).
+# Vite emits content-hashed files under /assets/ -> cache for a year.
+# Caveat: with SPA fallback, a request for a *missing* /assets/x.js gets index.html
+# (200, text/html) and inherits this header; src/main.tsx reloads once on vite:preloadError.
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+# Data exported by the Python pipeline: always revalidate (ETag -> cheap 304s).
+/data/*
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; worker-src 'self' blob:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'

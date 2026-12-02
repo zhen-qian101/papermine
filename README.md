@@ -1,135 +1,183 @@
-# papermine — a paper "second brain"
+# papermine
 
-Give it a paper title. It resolves the paper, downloads the PDF, summarizes the
-**main contribution, dataset (new/existing/curated), and methodology**, then
-analyzes the literature review to find the *most important* works it builds upon —
-classifies them by theme, downloads and summarizes those too, and wires the whole
-thing into an **incremental relation graph** you browse in **Obsidian**.
+papermine builds a topic knowledge base from recent NLP and ML conference papers.
+It downloads each venue's paper metadata, has an LLM read **every** paper to decide
+whether it is relevant to a topic, records a final relevance decision, summarises
+the relevant papers from their full PDFs, maps what they cite, and publishes the
+result as a static dashboard on Cloudflare.
 
-Every new paper you add links into everything already in the base, so the graph
-grows into a personal research wiki.
+The topic shipped with the repo is **scientific claim verification**, together with
+14 variants (evidence retrieval, biomedical and climate claims, tables and charts,
+numerical claims, citation verification, scientific hallucination, and others; see
+[papermine/topics/claim_verification.py](papermine/topics/claim_verification.py)).
 
 ```
-title ─▶ OpenAlex resolve ─▶ PDF ─▶ Gemma summary ─▶ lit-review analysis
-                                                          │
-                     ┌────────────────────────────────────┘
-                     ▼
-        rank + theme the key related works ─▶ recurse (download + summarize)
-                     ▼
-        incremental Obsidian graph  (papers/*.md + themes/*.md, [[wikilinks]])
+ venue metadata ──▶ corpus (SQLite) ──▶ glm triage of every paper ──▶ curated final judgment
+ (ACL Anthology,     ~58k papers,        title + abstract, score 0-3,   (score, variants, datasets,
+  PMLR, OpenReview,  25 venue editions   variants, one-line reason      methods, frameworks)
+  NeurIPS/ICLR/COLM                                                           │
+  proceedings)                                                                ▼
+                          dashboard JSON ◀── citations + core works ◀── full-paper summaries
+                          (Cloudflare)       (OpenAlex, S2 fallback)    (glm reads the PDF)
 ```
 
-## Stack
+All LLM calls go to **glm-5.3-flash on Ollama Cloud** at thinking effort `max`.
 
-| Concern | Choice | Why |
+## Quick start
+
+```bash
+cp config.example.toml config.local.toml   # paste your Ollama Cloud key; set [storage].root
+pip install -r requirements.txt            # pypdf (Docling is optional, see [pdf].backend)
+./pm config-check                          # prints the effective config, checks key + storage
+
+./pm ingest --default                      # download metadata for the default venues
+./pm triage claim-verification             # glm reads every paper (hours; resumable)
+./pm judge export claim-verification       # candidates for the final decision
+./pm judge import claim-verification kb/claim-verification/judgments.jsonl
+./pm fetch claim-verification              # PDFs of papers with final score >= 2
+./pm summarize claim-verification          # glm full-paper summaries
+./pm cite claim-verification               # references and core works
+./pm dashboard claim-verification --out dashboard/public/data
+./pm status claim-verification             # funnel: corpus -> triage -> ... -> refs
+```
+
+`./pm run claim-verification` chains these steps (ingest, triage, keyword cross-check,
+fetch, summarize, cite, dashboard). Every step is resumable: re-running a command skips
+work that is already stored.
+
+## How each stage works
+
+### 1. Ingesting conference papers
+
+`pm ingest` downloads paper metadata (title, authors, abstract, PDF link) for each
+registered venue edition and stores it in the `corpus` table. No LLM is involved.
+
+| Source | Venues | Code |
 |---|---|---|
-| Metadata + citation graph | **OpenAlex** (free, keyless) | `referenced_works`, topics, abstracts, OA PDF links, citation counts |
-| PDFs | OpenAlex OA URL → `/mnt/sandisk` | idempotent, keyed by OpenAlex id |
-| LLM (summaries/reasoning) | **Gemma `gemma4:31b`** via **Ollama Cloud**, `think:"high"` | per your setup — no Anthropic/Claude |
-| Knowledge base | **Obsidian vault** (markdown + `[[wikilinks]]`) | graph view is free & incremental; no plugin needed |
-| Index | SQLite (papers, edges, themes, FTS5) | makes graph merging incremental |
+| ACL Anthology XML on GitHub | ACL, EMNLP, NAACL, EACL, AACL, COLING, CoNLL, LREC, TACL, FEVER, SDP | [sources/venues/acl_anthology.py](papermine/sources/venues/acl_anthology.py) |
+| PMLR BibTeX | ICML | [sources/venues/pmlr.py](papermine/sources/venues/pmlr.py) |
+| Proceedings sites and conference JSON | NeurIPS, ICLR, COLM | [sources/venues/proceedings.py](papermine/sources/venues/proceedings.py), [virtual_dump.py](papermine/sources/venues/virtual_dump.py) |
+| OpenReview anonymous search | abstracts for title-only venues | [sources/venues/openreview_public.py](papermine/sources/venues/openreview_public.py) |
 
-## Setup
+`./pm venues` lists every registered edition with its paper and abstract counts. Venue
+editions that do not exist (NAACL 2026, SDP 2026) are registered but marked as such.
 
-```bash
-cp config.example.toml config.local.toml   # then paste your Ollama key
-pip install -r requirements.txt             # only pypdf
-./pm config-check                           # verify Ollama + storage
+### 2. Screening for relevance (glm reads every paper)
+
+`pm triage TOPIC` ([pipeline/triage.py](papermine/pipeline/triage.py),
+[llm/triage.py](papermine/llm/triage.py)) sends the whole corpus to glm-5.3-flash. There is
+no keyword pre-filter.
+
+- Papers with an abstract go 60 per call (title plus a 700-character abstract excerpt).
+  Papers from venues that publish only titles go 120 per call, judged on recall.
+- The prompt gives the topic description, the 15 variants and a 0-3 scale. glm judges by
+  meaning, not vocabulary, and returns a score, the matching variants and a short reason
+  for each paper it considers relevant.
+- Papers flagged from their title alone get their abstract fetched and are triaged again
+  with it.
+- Every result is stored in the `triage` table, so an interrupted run resumes where it
+  stopped. Flagged papers also get a glm judgment row that feeds the next stage.
+
+Measured throughput is about 4 papers per second at one cloud slot, so the full corpus
+takes about 4 hours.
+
+`pm screen TOPIC` still runs a keyword (SQLite FTS5) search with topic-specific
+vocabulary. It is a recall cross-check only: `pm triage TOPIC --audit` lists keyword hits
+that glm scored 0, for a second look.
+
+### 3. Final relevance decision
+
+glm's triage is a first opinion. The final decision is a curated judgment made by Claude
+in a review session, stored in [kb/](kb/) as JSONL and loaded with `pm judge import`.
+Each judgment records a 0-3 score, the variants, dataset / methodology / framework
+sub-scores, the datasets, methods and frameworks named in the paper, the evidence
+modality, the domain, and a rationale. When a paper has several judgments, a curated one
+outranks glm, and a full-text judgment outranks an abstract one
+([store/db.py](papermine/store/db.py) `final_judgment`).
+
+### 4. Full-paper summaries
+
+`pm fetch` downloads PDFs for papers with final score >= 2. `pm summarize`
+([pipeline/summarize.py](papermine/pipeline/summarize.py),
+[llm/prompts_v2.py](papermine/llm/prompts_v2.py)) extracts the PDF text (pypdf, or IBM
+Docling when installed), keeps up to 110k characters of body plus 25k characters of the
+references section, and asks glm for a structured summary: TL;DR, problem,
+contribution, methodology, results, limitations, datasets (new, existing or curated),
+methods, frameworks, and up to 15 key references with their role. If a reply is cut off,
+papermine retries once with a larger output budget at the same thinking level.
+
+### 5. Citations and core works
+
+`pm cite` ([pipeline/cite.py](papermine/pipeline/cite.py)) resolves each relevant paper on
+OpenAlex (DOI batches first, then exact-title match, with Semantic Scholar as a fallback),
+stores its references, and marks **core works**: works cited by at least 3 relevant
+papers, or by 2 when a summary names them as a key reference.
+
+### 6. Dashboard
+
+`pm dashboard` ([pipeline/export_dashboard.py](papermine/pipeline/export_dashboard.py))
+writes the JSON snapshot that the dashboard in [dashboard/](dashboard/) reads. The
+dashboard is a Vite + React single-page app hosted on Cloudflare Workers Static Assets.
+[.github/workflows/deploy-dashboard.yml](.github/workflows/deploy-dashboard.yml) deploys
+it on every push to `main` that changes `dashboard/`. See
+[dashboard/README.md](dashboard/README.md) for development and deploy details.
+
+## Where data lives
+
+Everything papermine downloads or generates lives under the storage root
+(`[storage].root`, for example `/mnt/sandisk/papermine`), never in the repository:
+
+```
+<storage root>/
+  papermine.db     SQLite: corpus, triage, judgments, summaries, works, refs (+ FTS5)
+  pdfs/            downloaded PDFs, one per paper
+  cache/           HTTP response cache (venue dumps, OpenAlex, OpenReview)
+  exports/         judge export files
+  logs/            long-run logs
+  vault/           Obsidian vault of the `pm add` tool (below)
 ```
 
-`config.local.toml` is **gitignored** — your API key never enters version control.
-Storage (PDFs + vault + index) lives under `/mnt/sandisk/papermine/`.
+The repository holds code, the topic definitions, curated judgments (`kb/`) and the
+dashboard snapshot (`dashboard/public/data/`). PDFs are not committed; the dashboard
+links to each paper's publisher page and PDF URL.
 
-## Usage
+## Configuration
 
-```bash
-# Build / extend the knowledge base from a title
-./pm add "Denoising Diffusion Probabilistic Models"
-./pm add "Deep Residual Learning for Image Recognition" --related 8
+`config.local.toml` is gitignored. Every key can also be set with the environment
+variable named in [config.example.toml](config.example.toml).
 
-# Inspect
-./pm show "Denoising Diffusion"     # summary + related neighbors
-./pm search "attention mechanism"    # full-text over the base
-./pm graph                           # text view of the relation graph
-
-# Maintain / visualize
-./pm consolidate                     # merge fragmented themes into broad clusters
-./pm export                          # write a self-contained interactive graph.html
-./pm export --serve                  # serve it for SSH port-forwarding (remote)
-```
-
-### Viewing the graph from a remote server
-
-Obsidian is a local GUI — it can't run "remotely". Two ways to see the graph:
-
-```bash
-# A) self-contained HTML (no Obsidian, no internet needed)
-./pm export --serve                          # on the server
-ssh -L 8000:localhost:8000 <server>          # on your laptop → open http://localhost:8000/graph.html
-#   or just:  scp <server>:/mnt/sandisk/papermine/graph.html .
-
-# B) full Obsidian: sync the markdown vault down, open it locally
-rsync -a <server>:/mnt/sandisk/papermine/vault/ ~/papermine-vault/
-```
-
-Each `pm add`:
-1. resolves the title on OpenAlex (ranked by exact-title + citations),
-2. downloads the PDF to `/mnt/sandisk/papermine/pdfs/`,
-3. summarizes contribution / dataset / methods with Gemma,
-4. picks the most important related works from the citations (themed),
-5. downloads + briefly summarizes each of those,
-6. writes/updates Obsidian notes and theme hubs, and
-7. links the new paper into papers already in the base.
-
-## Obsidian vault layout
-
-```
-/mnt/sandisk/papermine/vault/
-  papers/<slug>.md     one note per paper: frontmatter + contribution/dataset/
-                       methods/summary + [[links]] to related works, grouped by theme
-  themes/<theme>.md    Map-of-Content hubs; each theme links its papers
-```
-
-Open the `vault/` folder as an Obsidian vault. The **graph view** renders every
-`[[wikilink]]` as an edge — papers cluster around theme hubs, and each new `add`
-extends the same graph.
-
-## Configuration (`config.local.toml` or env vars)
-
-| Setting | Env | Default |
+| Setting | Default | Notes |
 |---|---|---|
-| `[ollama].api_key` | `OLLAMA_API_KEY` | — (required) |
-| `[ollama].model` | `OLLAMA_MODEL` | `gemma4:31b` |
-| `[ollama].think` | `OLLAMA_THINK` | `high` |
-| `[ollama].num_ctx` / `num_predict` | `OLLAMA_NUM_CTX` / `OLLAMA_NUM_PREDICT` | `32768` / `8000` |
-| `[storage].root` | `PM_STORAGE_ROOT` | `/mnt/sandisk/papermine` |
-| `[contact].email` | `PM_CONTACT` | — (OpenAlex polite pool) |
+| `[ollama].api_key` | (required) | Ollama Cloud key |
+| `[ollama].max_concurrency` | `1` | cloud requests in flight across all papermine processes |
+| `[models].summarize` / `screen` | `glm-5.3-flash` | |
+| `[models].think` | `max` | `max`, `xhigh`, `high`, `medium` or `low`; never lowered on retry |
+| `[models].num_predict` / `num_ctx` | `32000` / `131072` | thinking and answer share `num_predict` |
+| `[storage].root` | `$XDG_DATA_HOME/papermine` | |
+| `[openalex].api_key` | (empty) | optional; raises the daily OpenAlex budget |
+| `[pdf].backend` | `auto` | `docling` if installed, else `pypdf` |
 
-> **num_predict is deliberately generous:** with `think:"high"`, reasoning tokens
-> share the output budget — too small and the model thinks but emits no answer.
+## Adding a topic
 
-## Notes & limitations
+A topic is a Python module in [papermine/topics/](papermine/topics/) that defines `KEY`,
+`LABEL`, `DESCRIPTION`, `RUBRIC`, `VARIANT_META` (the variants with inclusion criteria)
+and, for the keyword cross-check, its vocabulary. Register it in
+[papermine/topics/\_\_init\_\_.py](papermine/topics/__init__.py); every command takes the
+topic key.
 
-- **Resolution:** works for the vast majority of titles; a few papers have
-  pathological OpenAlex duplicate records (e.g. BERT) where the canonical work
-  isn't returned — the resolver returns "not found" rather than a wrong match.
-- **Interactive alternative:** for ad-hoc searching from an LLM client, the
-  [`paper-search-mcp`](https://github.com/openags/paper-search-mcp) and
-  [`Scientific-Papers-MCP`](https://github.com/benedict2310/Scientific-Papers-MCP)
-  MCP servers cover arXiv/OpenAlex/DBLP. papermine keeps its pipeline
-  self-contained instead.
+## Single-paper mode (`pm add`)
 
-## Code layout
+The original papermine command is still available: `./pm add "<paper title>"` resolves
+one paper on OpenAlex, summarises it, follows its most important related work, and
+writes an Obsidian vault (`vault/`) with a relation graph (`pm export` writes a
+self-contained `graph.html`). It uses the `[ollama].model` setting.
 
+## Development
+
+```bash
+python3 -m pytest -q          # offline test suite (network calls are blocked)
+cd dashboard && npm ci && npm run dev
 ```
-papermine/
-  config.py            config + secrets (gitignored) + /mnt/sandisk paths
-  llm/ollama.py        Gemma via Ollama Cloud (think=high)
-  llm/prompts.py       summarization + related-work selection prompts
-  sources/openalex.py  resolve, references, topics, abstracts
-  sources/pdf.py       download to /mnt/sandisk, extract text
-  store/db.py          SQLite index (papers, edges, themes, FTS5)
-  store/vault.py       Obsidian markdown writer
-  pipeline/build.py    the add-paper orchestration
-  cli.py               add / show / search / graph / config-check
-```
+
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the Python tests and the
+dashboard lint, typecheck and build on every push and pull request.
