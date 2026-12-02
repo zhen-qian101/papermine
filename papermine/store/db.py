@@ -172,6 +172,17 @@ CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, cmd TEXT, args TEXT,
     started_at TEXT DEFAULT (datetime('now')), finished_at TEXT, stats TEXT DEFAULT '{}'
 );
+
+-- glm semantic triage over the WHOLE corpus (one row per paper per topic, including
+-- score-0 papers, so runs are resumable). 'input' records what the model saw.
+CREATE TABLE IF NOT EXISTS triage (
+    topic TEXT NOT NULL, paper_id TEXT NOT NULL, model TEXT NOT NULL,
+    score INTEGER NOT NULL, variants TEXT DEFAULT '[]', why TEXT,
+    input TEXT NOT NULL DEFAULT 'abstract',          -- 'abstract' | 'title'
+    triaged_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (topic, paper_id)
+);
+CREATE INDEX IF NOT EXISTS idx_triage_score ON triage(topic, score);
 """
 
 # Columns added to legacy tables after v0.2: (table, column, DDL type).
@@ -656,6 +667,54 @@ def upsert_judgment(conn, topic: str, pid: str, *, judge: str, pass_: str = "abs
          _opt_int(f), _jlist(datasets), _jlist(methods), _jlist(frameworks),
          evidence_modality, domain, rationale or "", _norm_ts(judged_at)),
     )
+
+
+def set_triage(conn, topic: str, pid: str, *, model: str, score: int, variants=(),
+               why: str = "", input_: str = "abstract") -> None:
+    """Upsert the glm semantic-triage result for one paper (score 0..3)."""
+    score = int(score)
+    if not 0 <= score <= 3:
+        raise ValueError(f"triage score must be 0..3, got {score}")
+    if input_ not in ("abstract", "title"):
+        raise ValueError(f"triage input must be 'abstract' or 'title', got {input_!r}")
+    conn.execute(
+        """INSERT INTO triage (topic, paper_id, model, score, variants, why, input, triaged_at)
+           VALUES (?,?,?,?,?,?,?, datetime('now'))
+           ON CONFLICT(topic, paper_id) DO UPDATE SET model=excluded.model,
+             score=excluded.score, variants=excluded.variants, why=excluded.why,
+             input=excluded.input, triaged_at=excluded.triaged_at""",
+        (topic, pid, model, score, _jlist(variants), why or "", input_),
+    )
+
+
+def get_triage(conn, topic: str, *, min_score: int = 0,
+               input_: Optional[str] = None) -> list[dict]:
+    sql = "SELECT * FROM triage WHERE topic = ? AND score >= ?"
+    args: list = [topic, int(min_score)]
+    if input_:
+        sql += " AND input = ?"
+        args.append(input_)
+    out = []
+    for r in conn.execute(sql + " ORDER BY paper_id", args):
+        d = dict(r)
+        d["variants"] = _loads(d["variants"], [])
+        out.append(d)
+    return out
+
+
+def triaged_ids(conn, topic: str) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT paper_id FROM triage WHERE topic = ?", (topic,))}
+
+
+def triage_counts(conn, topic: str) -> dict:
+    """{'total': n, 'by_score': {0..3: n}, 'title_only': n}"""
+    by = {s: 0 for s in range(4)}
+    for s, n in conn.execute("SELECT score, count(*) FROM triage WHERE topic=? GROUP BY score",
+                             (topic,)):
+        by[int(s)] = n
+    title = conn.execute("SELECT count(*) FROM triage WHERE topic=? AND input='title'",
+                         (topic,)).fetchone()[0]
+    return {"total": sum(by.values()), "by_score": by, "title_only": title}
 
 
 def _decode_judgment(row: sqlite3.Row) -> dict:

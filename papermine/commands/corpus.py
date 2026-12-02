@@ -1,4 +1,4 @@
-"""Corpus commands: ``pm venues | ingest | screen | judge export/import | status``.
+"""Corpus commands: ``pm venues | ingest | triage | screen | judge export/import | status``.
 
 Exit codes: 0 ok, 1 runtime failure, 2 usage error (unknown topic/venue/id, bad file).
 """
@@ -125,6 +125,47 @@ def cmd_screen(args) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- pm triage
+def cmd_triage(args) -> int:
+    from ..llm import ollama
+    from ..pipeline import triage
+
+    mod = _topic(args.topic)
+    if mod is None:
+        return 2
+    if args.audit:
+        rows = triage.audit(mod, min_provisional=args.min_provisional)
+        for r in rows:
+            print(f"{r['id']}\tprov={r['provisional']}\t{r['venue']}\t{r['title']}")
+        print(f"{len(rows)} keyword hit(s) with provisional >= {args.min_provisional} "
+              f"that glm triaged as 0", file=sys.stderr)
+        return 0
+    try:
+        st = triage.triage(mod, venue_keys=args.venues, ids=args.ids, limit=args.limit,
+                           force=args.force, workers=args.workers,
+                           abstract_batch=args.batch, title_batch=args.title_batch,
+                           refine=not args.no_refine, refine_cap=args.refine_cap, log=_log)
+    except KeyError as e:
+        _err(e.args[0] if e.args else str(e))
+        return 2
+    except ollama.OllamaError as e:
+        _err(f"triage stopped: {e}")
+        return 1
+    c = st["counts"]
+    by = c["by_score"]
+    print()
+    print(f"{mod.KEY}: {c['total']} paper(s) triaged by {CFG.models.screen} "
+          f"(score 3: {by[3]}, 2: {by[2]}, 1: {by[1]}, 0: {by[0]}; "
+          f"{c['title_only']} judged from the title only)")
+    failed = sum(v.get("failed_batches", 0) for v in st.values()
+                 if isinstance(v, dict) and "failed_batches" in v)
+    if failed:
+        print(f"{failed} batch(es) failed; re-run the same command to retry them.",
+              file=sys.stderr)
+    print(f"Next: pm judge export {mod.KEY}")
+    return 1 if failed and not c["total"] else 0
+
+
 # --------------------------------------------------------------------------- pm judge
 def cmd_judge_export(args) -> int:
     from ..pipeline import judge_io
@@ -176,6 +217,8 @@ def cmd_status(args) -> int:
 # --------------------------------------------------------------------------- registration
 def register(sub) -> None:
     """Register the corpus commands on the ``pm`` sub-parsers."""
+    from ..llm.triage import ABSTRACT_BATCH as TRIAGE_BATCH
+    from ..llm.triage import TITLE_BATCH as TRIAGE_TITLE_BATCH
     from ..pipeline.screen import ABSTRACT_FETCH_CAP
 
     p = sub.add_parser("venues", help="list registered venues with corpus counts")
@@ -189,7 +232,33 @@ def register(sub) -> None:
     p.add_argument("--force", action="store_true", help="revalidate cached venue sources")
     p.set_defaults(func=cmd_ingest)
 
-    p = sub.add_parser("screen", help="FTS recall + provisional scores (+ glm pre-screen) for a topic")
+    p = sub.add_parser("triage",
+                       help=f"semantic relevance triage of the WHOLE corpus with {CFG.models.screen}")
+    p.add_argument("topic", metavar="TOPIC")
+    p.add_argument("--venue", dest="venues", action="extend", nargs="+", metavar="KEY",
+                   help="restrict to these venues")
+    p.add_argument("--id", dest="ids", action="extend", nargs="+", metavar="PID",
+                   help="triage exactly these corpus ids")
+    p.add_argument("--limit", type=int, default=None, help="max papers this run")
+    p.add_argument("--force", action="store_true", help="re-triage papers already triaged")
+    p.add_argument("--workers", type=int, default=1,
+                   help="parallel glm calls (still capped by [ollama].max_concurrency)")
+    p.add_argument("--batch", type=int, default=TRIAGE_BATCH,
+                   help=f"papers per call with abstracts (default {TRIAGE_BATCH})")
+    p.add_argument("--title-batch", type=int, default=TRIAGE_TITLE_BATCH,
+                   help=f"papers per call, titles only (default {TRIAGE_TITLE_BATCH})")
+    p.add_argument("--no-refine", action="store_true",
+                   help="skip fetching abstracts for title-flagged papers")
+    p.add_argument("--refine-cap", type=int, default=2000,
+                   help="max abstract fetches in the refine stage (default 2000)")
+    p.add_argument("--audit", action="store_true",
+                   help="list keyword hits (pm screen) that glm triaged as 0; no LLM calls")
+    p.add_argument("--min-provisional", type=int, default=2,
+                   help="with --audit: minimum keyword provisional score (default 2)")
+    p.set_defaults(func=cmd_triage)
+
+    p = sub.add_parser("screen", help="keyword (FTS) recall cross-check + provisional scores "
+                                     "(+ detailed glm pre-screen with --llm)")
     p.add_argument("topic", metavar="TOPIC")
     p.add_argument("--venue", dest="venues", action="extend", nargs="+", metavar="KEY",
                    help="restrict to these venues")

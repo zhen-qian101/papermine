@@ -399,8 +399,9 @@ def test_cli_run_orchestrates_steps(kbdb, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cite_mod, "cite", lambda t, **kw: steps.append(("cite", t, kw)) or {})
     out = tmp_path / "run-out"
     assert cli.main(["run", TOPIC, "--llm-screen", "--limit", "5", "--out", str(out)]) == 0
-    assert steps[0] == ["ingest", "--default"] and steps[1] == ["screen", TOPIC, "--llm"]
-    assert [s[0] for s in steps[2:]] == ["fetch", "summarize", "cite"]
-    assert steps[2][2] == {"min_score": 2, "limit": 5}
+    assert steps[0] == ["ingest", "--default"] and steps[1] == ["triage", TOPIC]
+    assert steps[2] == ["screen", TOPIC, "--llm"]
+    assert [s[0] for s in steps[3:]] == ["fetch", "summarize", "cite"]
+    assert steps[3][2] == {"min_score": 2, "limit": 5}
     assert contract.validate_dashboard_dir(out) == []
     assert "pm judge import" in capsys.readouterr().out

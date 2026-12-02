@@ -169,7 +169,11 @@ def cmd_run(args) -> int:
         if _sub_cli(["ingest", "--default"]) != 0:
             print("warning: ingest reported problems; continuing with the stored corpus",
                   file=sys.stderr)
-    step("screen")
+    if not args.no_triage:
+        step("semantic triage (glm, whole corpus)")
+        if _sub_cli(["triage", topic]) != 0:
+            print("warning: triage reported problems; continuing", file=sys.stderr)
+    step("keyword cross-check")
     if _sub_cli(["screen", topic] + (["--llm"] if args.llm_screen else [])) != 0:
         print("warning: screening reported problems; continuing", file=sys.stderr)
     step("fetch PDFs")
@@ -225,9 +229,12 @@ def register(sub) -> None:
     p.add_argument("--no-check", action="store_true", help="skip validation after export")
     p.set_defaults(func=cmd_dashboard)
 
-    p = sub.add_parser("run", help="ingest → screen → fetch → summarize → cite → dashboard")
+    p = sub.add_parser("run", help="ingest → triage → screen → fetch → summarize → cite → dashboard")
     p.add_argument("topic")
-    p.add_argument("--llm-screen", action="store_true", help="also run the glm pre-screen")
+    p.add_argument("--no-triage", action="store_true",
+                   help="skip the glm semantic triage of the whole corpus")
+    p.add_argument("--llm-screen", action="store_true",
+                   help="also run the detailed glm pre-screen on keyword hits")
     p.add_argument("--skip-ingest", action="store_true", help="use the stored corpus as is")
     p.add_argument("--min-score", type=int, default=2)
     p.add_argument("--limit", type=int, default=None, help="cap papers per fetch/summarize step")

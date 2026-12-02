@@ -531,6 +531,7 @@ def _judge_name(st: _State) -> str:
 def _generated_at(st: _State) -> str:
     q = [("SELECT max(judged_at) FROM judgments WHERE topic = ?", (st.topic,)),
          ("SELECT max(screened_at) FROM topic_hits WHERE topic = ?", (st.topic,)),
+         ("SELECT max(triaged_at) FROM triage WHERE topic = ?", (st.topic,)),
          ("SELECT max(created_at) FROM summaries", ()),
          ("SELECT max(fetched_at) FROM works", ()),
          ("SELECT max(coalesce(updated_at, ingested_at)) FROM corpus", ())]
@@ -553,6 +554,7 @@ def build_meta(st: _State, papers, works, edges, screening) -> dict:
     resolved = sum(1 for p in rel if (pw := db.get_paper_work(st.conn, p))
                    and (pw.get("openalex_id") or pw.get("s2_id")))
     judge = _judge_name(st)
+    tri = db.triage_counts(st.conn, st.topic)
     counts = {"corpus": corpus_n, "venues": venues_n, "candidates": len(screening),
               "llm_screened": len(st.auto), "judged": judged, "score3": sc.get(3, 0),
               "score2": sc.get(2, 0), "score1": sc.get(1, 0),
@@ -560,11 +562,14 @@ def build_meta(st: _State, papers, works, edges, screening) -> dict:
               "core_works": len(works), "edges": len(edges)}
     funnel = [
         {"stage": "Corpus", "count": corpus_n, "note": f"{venues_n} venue editions"},
+        {"stage": "Semantic triage", "count": tri["total"],
+         "note": f"{CFG.models.screen} read every paper's title + abstract; "
+                 f"{tri['total'] - tri['by_score'][0]} flagged as possibly relevant"},
         {"stage": "Candidates", "count": len(screening),
-         "note": "keyword recall over title + abstract (provisional score >= 1), plus any "
-                 "judged paper"},
+         "note": "flagged by the semantic triage, plus keyword hits kept as a recall "
+                 "cross-check and any judged paper"},
         {"stage": "LLM pre-screened", "count": len(st.auto),
-         "note": f"{CFG.models.screen} on title + abstract"},
+         "note": f"{CFG.models.screen} relevance opinion (triage or detailed pre-screen)"},
         {"stage": "Judged", "count": judged,
          "note": f"final relevance judgment; {curated} by {judge or 'a curated judge'}"
                  if curated else "final relevance judgment (LLM pre-screen only so far)"},

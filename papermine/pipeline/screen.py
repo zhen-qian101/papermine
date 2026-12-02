@@ -482,7 +482,7 @@ def _screen_corpus(conn, mod: ModuleType, vkeys: Optional[list[str]], *, abstrac
 # =========================================================================== status
 def funnel(conn, topic: Union[str, ModuleType]) -> list[dict]:
     """Pipeline funnel for ``pm status`` / dashboards:
-    corpus → fts hits → glm-screened → judged → score≥2 → pdf → summarized → refs."""
+    corpus → glm triage → fts hits → glm-screened → judged → score≥2 → pdf → summarized → refs."""
     key = topic.KEY if isinstance(topic, ModuleType) else topic
     q = lambda sql, *a: conn.execute(sql, a).fetchone()[0]  # noqa: E731
     corpus = q("SELECT COUNT(*) FROM corpus")
@@ -508,8 +508,13 @@ def funnel(conn, topic: Union[str, ModuleType]) -> list[dict]:
     summarized = {r[0] for r in conn.execute("SELECT paper_id FROM summaries")}
     with_refs = {r[0] for r in conn.execute("SELECT DISTINCT src FROM refs")}
     n_refs = sum(1 for (src,) in conn.execute("SELECT src FROM refs") if src in rel)
+    tc = db.triage_counts(conn, key)
+    tb = tc["by_score"]
     return [
         {"stage": "corpus", "count": corpus, "note": f"{with_abs} with abstract"},
+        {"stage": "glm triage", "count": tc["total"],
+         "note": f"semantic, whole corpus; score 3: {tb[3]}, 2: {tb[2]}, 1: {tb[1]} "
+                 f"({tc['title_only']} from title only)"},
         {"stage": "fts hits", "count": hits,
          "note": f"provisional 3: {prov.get(3, 0)}, 2: {prov.get(2, 0)}, 1: {prov.get(1, 0)}"},
         {"stage": "glm-screened", "count": len(auto), "note": f"{len(auto_pos)} with glm score >= 1"},
