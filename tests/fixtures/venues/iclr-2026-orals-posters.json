@@ -1,0 +1,224 @@
+{
+ "count": 5,
+ "next": null,
+ "previous": null,
+ "results": [
+  {
+   "id": 10010959,
+   "uid": "59139a91a16c9b09a388091bdfe639de",
+   "name": "LongHorizonUI: A Unified Framework for Robust long-horizon Task Automation of GUI Agent",
+   "authors": [
+    {
+     "fullname": "Bin Kang",
+     "institution": "University of the Chinese Academy of Sciences"
+    },
+    {
+     "fullname": "Shaoguo Wen",
+     "institution": "Tencent Turing Lab"
+    },
+    {
+     "fullname": "YIFEI BI",
+     "institution": "Georgia Institute of Technology"
+    },
+    {
+     "fullname": "Shunlong Wu",
+     "institution": "Tsinghua University"
+    },
+    {
+     "fullname": "Xinbin Yuan",
+     "institution": "Nankai University"
+    },
+    {
+     "fullname": "Rui Shao",
+     "institution": "Harbin Institute of Technology"
+    },
+    {
+     "fullname": "Junle Wang",
+     "institution": "Tencent"
+    },
+    {
+     "fullname": "Zhuotao Tian",
+     "institution": null
+    }
+   ],
+   "decision": "Accept (Poster)",
+   "eventtype": "Poster",
+   "topic": "Computer Vision->Vision Models & Multimodal",
+   "paper_url": "https://openreview.net/forum?id=BK7Mk5d4WE",
+   "sourceurl": "https://openreview.net/group?id=ICLR.cc/2026/Conference",
+   "paper_pdf_url": null
+  },
+  {
+   "id": 10009849,
+   "uid": "0e55666a4ad822e0e34299df3591d979",
+   "name": "MAGREF: Masked Guidance for Any-Reference Video Generation with Subject Disentanglement",
+   "authors": [
+    {
+     "fullname": "Yufan Deng",
+     "institution": "Peking University"
+    },
+    {
+     "fullname": "Yuanyang Yin",
+     "institution": "University of Science and Technology of China"
+    },
+    {
+     "fullname": "Xun Guo",
+     "institution": "University of Illinois at Urbana-Champaign"
+    },
+    {
+     "fullname": "Yizhi Wang",
+     "institution": "ByteDance Inc."
+    },
+    {
+     "fullname": "Zhiyuan Fang",
+     "institution": "Arizona State University"
+    },
+    {
+     "fullname": "Shenghai Yuan",
+     "institution": "Peking University"
+    },
+    {
+     "fullname": "Yiding Yang",
+     "institution": "ByteDance Inc."
+    },
+    {
+     "fullname": "Angtian Wang",
+     "institution": "Johns Hopkins University"
+    },
+    {
+     "fullname": "Bo Liu",
+     "institution": "ByteDance Inc."
+    },
+    {
+     "fullname": "Haibin Huang",
+     "institution": "Kuaishou Technology"
+    },
+    {
+     "fullname": "Chongyang Ma",
+     "institution": "ByteDance"
+    }
+   ],
+   "decision": "Accept (Poster)",
+   "eventtype": "Poster",
+   "topic": "Computer Vision->Image and Video Generation",
+   "paper_url": "https://openreview.net/forum?id=Nbl43eAVaE",
+   "sourceurl": "https://openreview.net/group?id=ICLR.cc/2026/Conference",
+   "paper_pdf_url": null
+  },
+  {
+   "id": 10007191,
+   "uid": "848ef33f5e745846994a756f211e530b",
+   "name": "LinguaMap: Which Layers of LLMs Speak Your Language and How to Tune Them?",
+   "authors": [
+    {
+     "fullname": "J. Ben Tamo",
+     "institution": "Georgia Institute of Technology"
+    },
+    {
+     "fullname": "Daniel Carlander-Reuterfelt",
+     "institution": "Amazon"
+    },
+    {
+     "fullname": "Jonathan Rubin",
+     "institution": "Amazon"
+    },
+    {
+     "fullname": "Oleg Poliannikov",
+     "institution": "Amazon"
+    },
+    {
+     "fullname": "Dezhi Hong",
+     "institution": "Amazon"
+    },
+    {
+     "fullname": "Mingxian Wang",
+     "institution": "Amazon"
+    }
+   ],
+   "decision": "Accept (Poster)",
+   "eventtype": "Poster",
+   "topic": "Theory->Interpretability and Visualization",
+   "paper_url": "https://openreview.net/forum?id=r00UxTl8El",
+   "sourceurl": "https://openreview.net/group?id=ICLR.cc/2026/Conference",
+   "paper_pdf_url": null
+  },
+  {
+   "id": 10007744,
+   "uid": "9ff9f36ae38969dcf2b80b93bab62fea",
+   "name": "Latent Speech-Text Transformer",
+   "authors": [
+    {
+     "fullname": "Yen-Ju Lu",
+     "institution": "Johns Hopkins University"
+    },
+    {
+     "fullname": "Yashesh Gaur",
+     "institution": "Meta"
+    },
+    {
+     "fullname": "Wei Zhou",
+     "institution": "Meta"
+    },
+    {
+     "fullname": "Benjamin Muller",
+     "institution": "Meta"
+    },
+    {
+     "fullname": "Jesus Villalba",
+     "institution": "Johns Hopkins University"
+    },
+    {
+     "fullname": "Najim Dehak",
+     "institution": "Johns Hopkins University"
+    },
+    {
+     "fullname": "Luke Zettlemoyer",
+     "institution": "University of Washington; Meta"
+    },
+    {
+     "fullname": "Gargi Ghosh",
+     "institution": "Meta"
+    },
+    {
+     "fullname": "Mike Lewis",
+     "institution": "Facebook AI Research"
+    },
+    {
+     "fullname": "Srini Iyer",
+     "institution": "Meta"
+    },
+    {
+     "fullname": "Duc Le",
+     "institution": "Facebook"
+    }
+   ],
+   "decision": "Accept (Oral)",
+   "eventtype": "Oral",
+   "topic": "Applications->Language, Speech and Dialog",
+   "paper_url": "https://openreview.net/forum?id=2026-Oral--22526-187fa8f1",
+   "sourceurl": "https://openreview.net/group?id=ICLR.cc/2026/Conference",
+   "paper_pdf_url": null
+  },
+  {
+   "id": 10012109,
+   "uid": "7f39f8317fbdb1988ef4c628eba02591",
+   "name": "Where’s the Chicken? Unpacking Spatial Awareness in Vision-Language Models",
+   "authors": [
+    {
+     "fullname": "Jiyoon Pyo",
+     "institution": "University of Minnesota"
+    },
+    {
+     "fullname": "Yao-Yi Chiang",
+     "institution": "University of Minnesota, Minneapolis"
+    }
+   ],
+   "decision": "Accept (Poster)",
+   "eventtype": "Poster",
+   "topic": "Computer Vision->Vision Models & Multimodal",
+   "paper_url": "https://openreview.net/forum?id=XSZV6I3icC",
+   "sourceurl": "https://openreview.net/group?id=ICLR.cc/2026/BlogPosts",
+   "paper_pdf_url": null
+  }
+ ]
+}

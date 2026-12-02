@@ -1,0 +1,275 @@
+{
+ "count": 8,
+ "next": null,
+ "previous": null,
+ "results": [
+  {
+   "id": 66240,
+   "uid": "f076abd96d6f1a9ae1b32bde776e9e82",
+   "name": "What Preferences Can—and Cannot—Predict in Multi-Agent Online Learning",
+   "authors": [
+    {
+     "fullname": "Omar Abbadi",
+     "institution": "UM6P"
+    },
+    {
+     "fullname": "Rida Laraki",
+     "institution": "Université Paris-Dauphine"
+    },
+    {
+     "fullname": "Panayotis Mertikopoulos",
+     "institution": "CNRS"
+    }
+   ],
+   "decision": "Accept (spotlight)",
+   "eventtype": "Poster",
+   "topic": "Theory->Game Theory",
+   "paper_url": "https://openreview.net/forum?id=5W30WwL8wt",
+   "sourceurl": "https://openreview.net/group?id=ICML.cc/2026/Conference",
+   "paper_pdf_url": null
+  },
+  {
+   "id": 63310,
+   "uid": "743c41a921516b04afde48bb48e28ce6",
+   "name": "TUR-DPO: Topology- and Uncertainty-Aware Direct Preference Optimization",
+   "authors": [
+    {
+     "fullname": "Abdulhady abas",
+     "institution": "university of kurdistan hewler"
+    },
+    {
+     "fullname": "Fatemeh Daneshfar",
+     "institution": "university of kurdistan"
+    },
+    {
+     "fullname": "Seyedali Mirjalili",
+     "institution": "Torrens University Australia"
+    },
+    {
+     "fullname": "Mourad Oussalah",
+     "institution": "University of Oulu"
+    }
+   ],
+   "decision": "Accept (regular)",
+   "eventtype": "Poster",
+   "topic": "Reinforcement Learning->Policy Search",
+   "paper_url": "https://openreview.net/forum?id=YDztzMJynP",
+   "sourceurl": "https://openreview.net/group?id=ICML.cc/2026/Conference",
+   "paper_pdf_url": null
+  },
+  {
+   "id": 62808,
+   "uid": "74fb76350e843096a4bff83ba35a17f2",
+   "name": "OmniAID: Decoupling Semantic and Artifacts for Universal AI-Generated Image Detection in the Wild",
+   "authors": [
+    {
+     "fullname": "Yuncheng Guo",
+     "institution": "Shanghai Artificial Intelligence Laboratory"
+    },
+    {
+     "fullname": "Jiaxin Huang",
+     "institution": "Tencent"
+    },
+    {
+     "fullname": "Chenjue Zhang",
+     "institution": "Tsinghua University"
+    },
+    {
+     "fullname": "Hengrui Kang",
+     "institution": "Shanghai Jiao Tong University"
+    },
+    {
+     "fullname": "Haohuan Fu",
+     "institution": "Tsinghua University, Tsinghua University"
+    },
+    {
+     "fullname": "Conghui He",
+     "institution": "Shanghai AI Lab"
+    },
+    {
+     "fullname": "Weijia Li",
+     "institution": "Tsinghua University"
+    }
+   ],
+   "decision": "Accept (regular)",
+   "eventtype": "Poster",
+   "topic": "Applications->Computer Vision",
+   "paper_url": "https://openreview.net/forum?id=d5rrjYG5pi",
+   "sourceurl": "https://openreview.net/group?id=ICML.cc/2026/Conference",
+   "paper_pdf_url": null
+  },
+  {
+   "id": 71186,
+   "uid": "f076abd96d6f1a9ae1b32bde776e9e82",
+   "name": "What Preferences Can—and Cannot—Predict in Multi-Agent Online Learning",
+   "authors": [
+    {
+     "fullname": "Omar Abbadi",
+     "institution": "UM6P"
+    },
+    {
+     "fullname": "Rida Laraki",
+     "institution": "Université Paris-Dauphine"
+    },
+    {
+     "fullname": "Panayotis Mertikopoulos",
+     "institution": "CNRS"
+    }
+   ],
+   "decision": "Accept (spotlight)",
+   "eventtype": "Oral",
+   "topic": null,
+   "paper_url": "https://openreview.net/forum?id=5W30WwL8wt",
+   "sourceurl": "https://openreview.net/group?id=ICML.cc/2026/Conference",
+   "paper_pdf_url": null
+  },
+  {
+   "id": 63700,
+   "uid": "1f02ab6d5abf20738d8789ca8741f185",
+   "name": "Rashomon Sets of Falling Trees",
+   "authors": [
+    {
+     "fullname": "Varun Babbar",
+     "institution": "Duke University"
+    },
+    {
+     "fullname": "Zachery Boner",
+     "institution": "Department of Computer Science, Duke University"
+    },
+    {
+     "fullname": "Margo Seltzer",
+     "institution": "University of British Columbia"
+    },
+    {
+     "fullname": "Cynthia Rudin",
+     "institution": "Duke"
+    }
+   ],
+   "decision": "Accept (spotlight)",
+   "eventtype": "Poster",
+   "topic": "Social Aspects->Accountability, Transparency, and Interpretability",
+   "paper_url": "https://openreview.net/forum?id=UWLHtRaVHp",
+   "sourceurl": "https://openreview.net/group?id=ICML.cc/2026/Conference",
+   "paper_pdf_url": null
+  },
+  {
+   "id": 62417,
+   "uid": "6abdec2606bd68762a72dc1a4038d1ff",
+   "name": "Multi-Way Representation Alignment",
+   "authors": [
+    {
+     "fullname": "Akshit Achara",
+     "institution": "King&#x27;s College London"
+    },
+    {
+     "fullname": "Tatiana Gaintseva",
+     "institution": "Queen Mary University of London"
+    },
+    {
+     "fullname": "Matéo Mahaut",
+     "institution": "Universitat Pompeu Fabra"
+    },
+    {
+     "fullname": "Pritish Chakraborty",
+     "institution": "Indian Institute of Technology, Bombay"
+    },
+    {
+     "fullname": "Viktor Johansson",
+     "institution": "Technical University of Denmark"
+    },
+    {
+     "fullname": "Melih Barsbey",
+     "institution": "Bogazici University"
+    },
+    {
+     "fullname": "Emanuele Rodolà",
+     "institution": "Sapienza University of Rome"
+    },
+    {
+     "fullname": "Donato Crisostomi",
+     "institution": "Sapienza University of Rome, Anthropic Safety Fellow"
+    }
+   ],
+   "decision": "Accept (regular)",
+   "eventtype": "Poster",
+   "topic": "Deep Learning->Other Representation Learning",
+   "paper_url": "https://openreview.net/forum?id=goFOelWmEG",
+   "sourceurl": "https://openreview.net/group?id=ICML.cc/2026/Conference",
+   "paper_pdf_url": null
+  },
+  {
+   "id": 67054,
+   "uid": "30bb3825e8f631cc6075c0f87bb4978c",
+   "name": "Position: Token Taxes Can Mitigate AI's Economic Risks",
+   "authors": [
+    {
+     "fullname": "Lucas Irwin",
+     "institution": "Oxford University"
+    },
+    {
+     "fullname": "Tung-Yu Wu",
+     "institution": "University of Oxford"
+    },
+    {
+     "fullname": "Fazl Barez",
+     "institution": "University of Oxford / Martian"
+    }
+   ],
+   "decision": "Accept (regular)",
+   "eventtype": "Poster",
+   "topic": "Social Aspects->Everything Else",
+   "paper_url": "https://openreview.net/forum?id=wYIcVOVKoD",
+   "sourceurl": "https://openreview.net/group?id=ICML.cc/2026/Position_Paper_Track",
+   "paper_pdf_url": null
+  },
+  {
+   "id": 68823,
+   "uid": "",
+   "name": "RouteFinder: Towards Foundation Models for Vehicle Routing Problems",
+   "authors": [
+    {
+     "fullname": "Federico Berto",
+     "institution": "KAIST"
+    },
+    {
+     "fullname": "Chuanbo Hua",
+     "institution": "KAIST"
+    },
+    {
+     "fullname": "Nayeli Gast Zepeda",
+     "institution": "University of Vienna"
+    },
+    {
+     "fullname": "André Hottung",
+     "institution": "Bielefeld University"
+    },
+    {
+     "fullname": "Niels Wouda",
+     "institution": "University of Groningen"
+    },
+    {
+     "fullname": "Leon Lan",
+     "institution": "Vrije Universiteit Amsterdam"
+    },
+    {
+     "fullname": "Junyoung Park",
+     "institution": "Qualcomm Inc, QualComm"
+    },
+    {
+     "fullname": "Kevin Tierney",
+     "institution": null
+    },
+    {
+     "fullname": "Jinkyoo Park",
+     "institution": "KAIST"
+    }
+   ],
+   "decision": null,
+   "eventtype": "Poster",
+   "topic": "Deep Learning->Foundation Models",
+   "paper_url": "",
+   "sourceurl": "TMLR-2026",
+   "paper_pdf_url": null
+  }
+ ]
+}

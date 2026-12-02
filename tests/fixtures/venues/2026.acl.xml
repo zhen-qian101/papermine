@@ -1,0 +1,294 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<collection id="2026.acl">
+  <volume id="long" type="proceedings" ingest-date="2026-06-22">
+    
+    <meta>
+      <booktitle>Proceedings of the 64th Annual Meeting of the <fixed-case>A</fixed-case>ssociation for <fixed-case>C</fixed-case>omputational <fixed-case>L</fixed-case>inguistics (Volume 1: Long Papers)</booktitle>
+      <editor><first>Maria</first><last>Liakata</last></editor>
+      <editor id="viviane-moreira"><first>Viviane P.</first><last>Moreira</last></editor>
+      <editor><first>Jiajun</first><last>Zhang</last></editor>
+      <editor><first>David</first><last>Jurgens</last></editor>
+      <publisher>Association for Computational Linguistics</publisher>
+      <address>San Diego, California, United States</address>
+      <isbn>979-8-89176-390-6</isbn>
+      <month>July</month>
+      <year>2026</year>
+      <venue>acl</venue>
+      <doi>10.18653/v1/2026.acl-long</doi>
+    </meta>
+    <frontmatter>
+      
+      <pdf hash="8f07fca6" />
+      <bibkey>acl-2026-long</bibkey>
+      <doi>10.18653/v1/2026.acl-long.0</doi>
+    </frontmatter>
+    <paper id="1">
+      
+      <title><fixed-case>O</fixed-case>cto<fixed-case>T</fixed-case>ools: A Multi-Agent Framework with Extensible Tools for Complex Reasoning</title>
+      <author id="pan-lu" orcid="0009-0001-5862-302X" openreview="~Pan_Lu2"><first>Pan</first><last>Lu</last></author>
+      <author id="bowen-chen-0976" orcid="0000-0002-5822-0976" openreview="~Bowen_Chen3"><first>Bowen</first><last>Chen</last><affiliation>Stanford University</affiliation></author>
+      <author openreview="~Sheng_Liu2"><first>Sheng</first><last>Liu</last></author>
+      <author id="rahul-thapa" orcid="0000-0002-1137-955X" openreview="~Rahul_Thapa1"><first>Rahul</first><last>Thapa</last></author>
+      <author openreview="~Joseph_Boen1"><first>Joseph</first><last>Boen</last><affiliation>Stanford University</affiliation></author>
+      <author id="james-zou" orcid="0000-0001-8880-4764" openreview="~James_Zou1"><first>James</first><last>Zou</last><affiliation>Stanford University</affiliation></author>
+      <pages>1-86</pages>
+      <abstract>Solving complex reasoning tasks may involve visual understanding, domain knowledge retrieval, numerical calculation, and multi-step reasoning. Existing methods augment large language models (LLMs) with external tools but are restricted to specialized domains, limited tool types, or require additional training data. In this paper, we introduce OctoTools, a training-free, user-friendly, and easily extensible multi-agent framework designed to tackle complex reasoning across diverse domains. OctoTools introduces standardized tool cards to encapsulate tool functionality, a planner for both high-level and low-level planning, and an executor to carry out tool usage. We validate OctoTools’ generality across 16 diverse tasks (including MathVista, MMLU-Pro, MedQA, and GAIA-Text), achieving substantial average accuracy gains of 9.3% over GPT-4o. Furthermore, OctoTools also outperforms AutoGen, GPT-Functions, and LangChain by up to 10.6% when given the same set of tools. Through comprehensive analysi, ablations, and robustness tests with compact backbones and noisy tool environments, OctoTools demonstrates advantages in task planning, effective tool usage, and multi-step problem solving. Code, demos, and visualization are publicly available at <url>https://octotools.github.io/</url>.</abstract>
+      <pdf hash="96890ff2" />
+      <attachment hash="ab6aab3d" type="checklist">2026.acl-long.1.checklist.pdf</attachment>
+      <bibkey>lu-etal-2026-octotools</bibkey>
+      <doi>10.18653/v1/2026.acl-long.1</doi>
+    </paper>
+    <paper id="2">
+      
+      <title>No Reader Left Behind: Multi-Agent Summaries Everyone Can Understand</title>
+      <author id="jimin-jung" orcid="0009-0007-3425-5801" openreview="~Jimin_Jung1"><first>Jimin</first><last>Jung</last><affiliation>Korea University</affiliation></author>
+      <author id="myoungjin-kim" orcid="0009-0002-5674-735X" openreview="~MyoungJin_Kim1"><first>MyoungJin</first><last>Kim</last><affiliation>Korea University</affiliation></author>
+      <author id="jaehyung-seo" orcid="0000-0002-4761-9818" openreview="~Jaehyung_Seo1"><first>Jaehyung</first><last>Seo</last><affiliation>Konkuk University</affiliation></author>
+      <author id="heui-seok-lim" orcid="0000-0002-9269-1157" openreview="~Heuiseok_Lim1"><first>Heuiseok</first><last>Lim</last></author>
+      <pages>87-116</pages>
+      <abstract>The Plain Writing Act in the United States requires government documents to be written in clear and simple language. However, existing summarization systems struggle to address diverse linguistic and cognitive barriers among general readers. We propose NRLB (No Reader Left Behind), a unified multi-agent framework for plain language summarization that simulates three representative reader groups: elementary school students, non-native speakers, and readers with attention deficits. NRLB integrates template-based planning with an iterative feedback loop guided by simulated readers and domain expert revision to address comprehension barriers such as unknown terms, missing contexts, and confusing sentences. Evaluations across multiple datasets demonstrate consistent improvements in both readability and factuality. Human evaluation further supports these findings, with annotator preference rates ranging from 55% to 76%, highlighting NRLB’s ability to generate summaries that are both faithful to the source and accessible to a wide range of readers.</abstract>
+      <pdf hash="a1d3ff33" />
+      <attachment hash="4f35faf0" type="checklist">2026.acl-long.2.checklist.pdf</attachment>
+      <bibkey>jung-etal-2026-reader</bibkey>
+      <doi>10.18653/v1/2026.acl-long.2</doi>
+    </paper>
+    <paper id="24">
+      
+      <title><fixed-case>M</fixed-case>au<fixed-case>BERT</fixed-case>: Universal Phonetic Inductive Biases for Few-Shot Acoustic Units Discovery</title>
+      <author id="angelo-ortiz-tandazo" orcid="0009-0002-0450-8381" openreview="~Angelo_Ortiz_Tandazo1"><first>Angelo</first><last>Ortiz Tandazo</last><affiliation>Ecole Normale Supérieure – PSL</affiliation></author>
+      <author openreview="~manel_khentout1"><first>Manel</first><last>Khentout</last><affiliation>L'École des hautes études en sciences sociales</affiliation></author>
+      <author openreview="~Youssef_Benchekroun1"><first>Youssef</first><last>Benchekroun</last><affiliation>Facebook</affiliation></author>
+      <author id="thomas-hueber" orcid="0000-0002-8296-5177" openreview="~Thomas_Hueber1"><first>Thomas</first><last>Hueber</last><affiliation>CNRS</affiliation></author>
+      <author id="emmanuel-dupoux" orcid="0000-0002-7814-2952" openreview="~Emmanuel_Dupoux1"><first>Emmanuel</first><last>Dupoux</last><affiliation>EHESS</affiliation></author>
+      <pages>568-585</pages>
+      <abstract>This paper introduces MauBERT, a multilingual extension of HuBERT that leverages articulatory features for robust cross-lingual phonetic representation learning. We continue HuBERT pre-training with supervision based on a phonetic-to-articulatory feature mapping in 55 languages. Our models learn from multilingual data to predict articulatory features or phones, resulting in language-independent representations that capture multilingual phonetic properties. Through comprehensive ABX discriminability testing, we show MauBERT models produce more context-invariant representations than state-of-the-art multilingual self-supervised learning models. Additionally, the models effectively adapt to unseen languages and casual speech with minimal self-supervised fine-tuning (10 hours of speech). This establishes an effective approach for instilling linguistic inductive biases in self-supervised speech models.</abstract>
+      <pdf hash="bfb41f4e" />
+      <attachment hash="1542fea2" type="checklist">2026.acl-long.24.checklist.pdf</attachment>
+      <bibkey>ortiz-tandazo-etal-2026-maubert</bibkey>
+      <doi>10.18653/v1/2026.acl-long.24</doi>
+      <award name="Outstanding Paper" />
+      <revision id="1" hash="95a7280d" />
+      <revision id="2" hash="bfb41f4e" date="2026-08-12">Numerous corrections in Table 1, Figure 1.b., and sections 4.3 and 5.1.</revision>
+    </paper>
+    <paper id="37">
+      
+      <title><tex-math>NavA^3</tex-math>: Understanding Any Instruction, Navigating Anywhere, Finding Anything</title>
+      <author id="lingfeng-zhang" orcid="0009-0006-0696-4363" openreview="~Lingfeng_Zhang3"><first>Lingfeng</first><last>Zhang</last><affiliation>Tsinghua University and Xiaomi Corporation</affiliation></author>
+      <author id="xiaoshuai-hao" orcid="0009-0007-4209-6695" openreview="~Xiaoshuai_Hao1"><first>Xiaoshuai</first><last>Hao</last><affiliation>Xiaomi Corporation</affiliation></author>
+      <author id="yingbo-tang" orcid="0009-0001-1657-256X" openreview="~Yingbo_Tang1"><first>Yingbo</first><last>Tang</last><affiliation>Institute of automation, Chinese academy of science, Chinese Academy of Sciences</affiliation></author>
+      <author id="haoxiang-fu" orcid="0009-0002-3611-4117" openreview="~Haoxiang_Fu1"><first>Haoxiang</first><last>Fu</last></author>
+      <author id="xinyu-zheng" orcid="0009-0002-0744-7457" openreview="~Xinyu_Zheng2"><first>Xinyu</first><last>Zheng</last></author>
+      <author openreview="~Pengwei_Wang4"><first>Pengwei</first><last>Wang</last></author>
+      <author openreview="~Zhongyuan_Wang5"><first>Zhongyuan</first><last>Wang</last><affiliation>BAAI</affiliation></author>
+      <author id="wenbo-ding" orcid="0000-0002-0597-4512" openreview="~Wenbo_Ding1"><first>Wenbo</first><last>Ding</last><affiliation>Tsinghua Univeresity</affiliation></author>
+      <author id="shanghang-zhang" orcid="0000-0003-4047-3526" openreview="~Shanghang_Zhang4"><first>Shanghang</first><last>Zhang</last></author>
+      <pages>868-878</pages>
+      <abstract>Embodied navigation is a fundamental capability of embodied intelligence, enabling robots to move and interact within physical environments. However, existing navigation tasks primarily focus on predefined object navigation or instruction following, which significantly differs from human needs in real-world scenarios involving complex, open-ended scenes. To bridge this gap, we introduce a challenging long-horizon navigation task that requires understanding high-level human instructions and performing spatial-aware object navigation in real-world environments. Existing embodied navigation methods struggle with such tasks due to their limitations in comprehending high-level human instructions and localizing objects with an open vocabulary. In this paper, we propose <tex-math>NavA^3</tex-math>, a hierarchical framework divided into two stages: global and local policies. In the global policy, we leverage the reasoning capabilities of Reasoning-VLM to parse high-level human instructions and integrate them with global 3D scene views. This allows us to reason and navigate to regions most likely to contain the goal object. In the local policy, we have collected a dataset of 1.0 million samples of spatial-aware object affordances to train the NaviAfford model (PointingVLM), which provides robust open-vocabulary object localization and spatial awareness for precise goal identification and navigation in complex environments. Extensive experiments demonstrate that <tex-math>NavA^3</tex-math> achieves SOTA results in navigation performance and can successfully complete long-horizon navigation tasks across different robot embodiments in real-world settings, paving the way for universal embodied navigation. The dataset and code will be made available.</abstract>
+      <pdf hash="718790b3" />
+      <attachment hash="3dc21bf7" type="checklist">2026.acl-long.37.checklist.pdf</attachment>
+      <bibkey>zhang-etal-2026-nava3</bibkey>
+      <doi>10.18653/v1/2026.acl-long.37</doi>
+    </paper>
+    <paper id="1232">
+      
+      <title>Does Memory Need Graphs? A Unified Framework and Empirical Analysis for Long-Term Dialog Memory</title>
+      <author id="sen-hu" orcid="0000-0002-4201-5919" openreview="~Sen_Hu2"><first>Sen</first><last>Hu</last><affiliation>Peking University</affiliation></author>
+      <author id="yuxiang-wei" orcid="0000-0001-6552-8912" openreview="~YUXIANG_WEI3"><first>Yuxiang</first><last>Wei</last><affiliation>Georgia Institute of Technology</affiliation></author>
+      <author id="jiaxin-ran" orcid="0009-0005-3981-7434" openreview="~Jiaxin_Ran1"><first>Jiaxin</first><last>Ran</last></author>
+      <author id="xueran-han" orcid="0009-0000-7420-5795" openreview="~Xueran_Han1"><first>Xueran</first><last>Han</last></author>
+      <author id="zhiyuan-yao" orcid="0009-0005-0094-5404" openreview="~Zhiyuan_Yao7"><first>Zhiyuan</first><last>Yao</last><affiliation>Zhejiang University</affiliation></author>
+      <author id="huacan-wang" orcid="0009-0002-3425-6576" openreview="~Huacan_Wang1"><first>Huacan</first><last>Wang</last><affiliation>QuantaAlpha</affiliation></author>
+      <author id="ronghao-chen" orcid="0009-0005-5408-0856" openreview="~Ronghao_Chen1"><first>Ronghao</first><last>Chen</last><affiliation>QuantaAlpha</affiliation></author>
+      <author id="lei-zou" orcid="0000-0002-8586-4400" openreview="~Lei_Zou2"><first>Lei</first><last>Zou</last><affiliation>Peking University</affiliation></author>
+      <pages>26758-26782</pages>
+      <pdf hash="b4af6bd8" />
+      <attachment hash="e5b6cf77" type="checklist">2026.acl-long.1232.checklist.pdf</attachment>
+      <bibkey>hu-etal-2026-memory-need</bibkey>
+      <doi>10.18653/v1/2026.acl-long.1232</doi>
+    </paper>
+    </volume>
+  <volume id="short" type="proceedings" ingest-date="2026-06-22">
+    
+    <meta>
+      <booktitle>Proceedings of the 64th Annual Meeting of the <fixed-case>A</fixed-case>ssociation for <fixed-case>C</fixed-case>omputational <fixed-case>L</fixed-case>inguistics (Volume 2: Short Papers)</booktitle>
+      <editor><first>Maria</first><last>Liakata</last></editor>
+      <editor id="viviane-moreira"><first>Viviane P.</first><last>Moreira</last></editor>
+      <editor><first>Jiajun</first><last>Zhang</last></editor>
+      <editor><first>David</first><last>Jurgens</last></editor>
+      <publisher>Association for Computational Linguistics</publisher>
+      <address>San Diego, California, United States</address>
+      <isbn>979-8-89176-391-3</isbn>
+      <month>July</month>
+      <year>2026</year>
+      <venue>acl</venue>
+      <doi>10.18653/v1/2026.acl-short</doi>
+    </meta>
+    <frontmatter>
+      
+      <pdf hash="d4d4b10e" />
+      <bibkey>acl-2026-short</bibkey>
+      <doi>10.18653/v1/2026.acl-short.0</doi>
+    </frontmatter>
+    <paper id="1">
+      
+      <title>Punctuation-Steered Representation Fine-Tuning</title>
+      <author id="zheng-gong" orcid="0000-0003-1222-4055" openreview="~Zheng_Gong7"><first>Zheng</first><last>Gong</last></author>
+      <author id="ying-sun-6060" orcid="0000-0002-4763-6060" openreview="~Ying_Sun4"><first>Ying</first><last>Sun</last><affiliation>Hong Kong University of Science and Technology (Guangzhou)</affiliation></author>
+      <author id="ping-li-4622" orcid="0009-0001-5014-4622" openreview="~Ping_Li16"><first>Ping</first><last>Li</last><affiliation>Huawei Technologies Ltd.</affiliation></author>
+      <author id="yi-zheng" orcid="0000-0003-3890-7575" openreview="~Yi_ZHENG9"><first>Yi</first><last>Zheng</last><affiliation>Huawei Technologies Ltd.</affiliation></author>
+      <author id="zhefeng-wang" orcid="0009-0002-6952-3101" openreview="~Zhefeng_Wang1"><first>Zhefeng</first><last>Wang</last><affiliation>Huawei Technologies Ltd.</affiliation></author>
+      <pages>1-8</pages>
+      <abstract>Representation Fine-tuning (ReFT), a recently proposed parameter-efficient fine-tuning (PeFT) method, significantly improves parameter efficiency by modifying the representation space alone. However, directly applying ReFT, which alters a fixed number of representations at the beginning and end positions of each layer, results in suboptimal performance for two reasons. (i) The impact of these fixed-position representations on the output is uncertain; (ii) As the sequence length increases, fine-tuning a fixed number of representations may have diminishing effects on the final results. Based on our observations that punctuation plays a crucial role in integrating representations from preceding layers and modulating those of subsequent layers, we introduce Punctuation-steered Representation Fine-tuning (PuReFT), a straightforward yet powerful approach that additionally fine-tunes punctuation representations to achieve performance improvements. Extensive evaluations on common-sense, arithmetic, and code datasets demonstrate the effectiveness and versatility of PuReFT. Furthermore, our analysis of its training speed and memory overhead confirms its greater ease of use and efficiency.</abstract>
+      <pdf hash="80779b15" />
+      <attachment hash="c023e7cb" type="checklist">2026.acl-short.1.checklist.pdf</attachment>
+      <bibkey>gong-etal-2026-punctuation</bibkey>
+      <doi>10.18653/v1/2026.acl-short.1</doi>
+    </paper>
+    </volume>
+  <volume id="demo" type="proceedings" ingest-date="2026-06-22">
+    
+    <meta>
+      <booktitle>Proceedings of the 64th Annual Meeting of the <fixed-case>A</fixed-case>ssociation for <fixed-case>C</fixed-case>omputational <fixed-case>L</fixed-case>inguistics (Volume 3: System Demonstrations)</booktitle>
+      <editor><first>Greg</first><last>Durrett</last></editor>
+      <editor><first>Ping</first><last>Jian</last></editor>
+      <publisher>Association for Computational Linguistics</publisher>
+      <address>San Diego, California, United States</address>
+      <isbn>979-8-89176-392-0</isbn>
+      <month>July</month>
+      <year>2026</year>
+      <venue>acl</venue>
+      <doi>10.18653/v1/2026.acl-demo</doi>
+    </meta>
+    <frontmatter>
+      
+      <pdf hash="e47dd1bf" />
+      <bibkey>acl-2026-demo</bibkey>
+      <doi>10.18653/v1/2026.acl-demo.0</doi>
+    </frontmatter>
+    <paper id="1">
+      
+      <title>Interpreto: An Explainability Library for Transformers</title>
+      <author id="antonin-poche" orcid="0009-0000-0930-3313"><first>Antonin</first><last>Poché</last><affiliation>Institut de Recherche en Informatique de Toulouse and IRT Saint Exupery</affiliation></author>
+      <author><first>Thomas</first><last>Mullor</last><affiliation>INSTITUTE OF TECHNOLOGICAL RESEARCH IRT SAINT EXUPERY</affiliation></author>
+      <author id="gabriele-sarti" orcid="0000-0001-8715-2987"><first>Gabriele</first><last>Sarti</last></author>
+      <author><first>Frédéric</first><last>Boisnard</last><affiliation>INSTITUTE OF TECHNOLOGICAL RESEARCH IRT SAINT EXUPERY</affiliation></author>
+      <author><first>Corentin</first><last>Friedrich</last><affiliation>IRT Saint Exupéry</affiliation></author>
+      <author><first>Charlotte</first><last>Claye</last><affiliation>Centrale Supélec</affiliation></author>
+      <author><first>Francois</first><last>Hoofd</last><affiliation>IRT SAINT EXUPERY</affiliation></author>
+      <author><first>Raphael</first><last>Bernas</last></author>
+      <author id="nicholas-asher" orcid="0000-0002-7689-8246"><first>Nicholas</first><last>Asher</last><affiliation>CNRS</affiliation></author>
+      <author id="celine-hudelot" orcid="0000-0003-3849-4133"><first>Celine</first><last>Hudelot</last><affiliation>CentraleSupelec</affiliation></author>
+      <author><first>Fanny</first><last>Jourdan</last><affiliation>IRT Saint Exupery</affiliation></author>
+      <pages>1-13</pages>
+      <abstract>Interpreto is an open-source Python library for interpreting HuggingFace language models, from early BERT variants to LLMs. It provides two complementary families of methods: attribution methods and concept-based explanations. The library bridges recent research and practical tooling by exposing explanation workflows through a unified API for both classification and text generation. A key differentiator is its end-to-end concept-based pipeline (from activation extraction to concept learning, interpretation, and scoring), which goes beyond feature-level attributions and is uncommon in existing libraries.</abstract>
+      <pdf hash="963510c2" />
+      <bibkey>poche-etal-2026-interpreto</bibkey>
+      <doi>10.18653/v1/2026.acl-demo.1</doi>
+    </paper>
+    </volume>
+  <volume id="srw" type="proceedings" ingest-date="2026-06-22">
+    
+    <meta>
+      <booktitle>Proceedings of the 64th Annual Meeting of the <fixed-case>A</fixed-case>ssociation for <fixed-case>C</fixed-case>omputational <fixed-case>L</fixed-case>inguistics (Volume 4: Student Research Workshop)</booktitle>
+      <editor><first>Santosh</first><last>T.Y.S.S.</last></editor>
+      <editor><first>Juan Diego</first><last>Rodriguez</last></editor>
+      <editor><first>Ona</first><last>de Gibert</last></editor>
+      <publisher>Association for Computational Linguistics</publisher>
+      <address>San Diego, California, United States</address>
+      <isbn>979-8-89176-393-7</isbn>
+      <month>July</month>
+      <year>2026</year>
+      <venue>acl</venue>
+      <venue>ws</venue>
+      <doi>10.18653/v1/2026.acl-srw</doi>
+    </meta>
+    <frontmatter>
+      
+      <pdf hash="c2966351" />
+      <bibkey>acl-2026-srw</bibkey>
+      <doi>10.18653/v1/2026.acl-srw.0</doi>
+    </frontmatter>
+    <paper id="1">
+      
+      <title>Multi-Agent Reasoning Improves Compute Efficiency: <fixed-case>P</fixed-case>areto-Optimal Test-Time Scaling</title>
+      <author><first>Florian Valentin</first><last>Wunderlich</last><affiliation>Georg-August Universität Göttingen</affiliation></author>
+      <author id="lars-benedikt-kaesberg" orcid="0009-0002-1686-3743"><first>Lars Benedikt</first><last>Kaesberg</last><affiliation>Georg-August Universität Göttingen</affiliation></author>
+      <author id="jan-philip-wahle" orcid="0000-0002-2116-9767"><first>Jan Philip</first><last>Wahle</last><affiliation>Georg-August Universität Göttingen</affiliation></author>
+      <author id="terry-ruas" orcid="0000-0002-9440-780X"><first>Terry</first><last>Ruas</last><affiliation>Georg-August Universität Göttingen</affiliation></author>
+      <author id="bela-gipp" orcid="0000-0001-6522-3019"><first>Bela</first><last>Gipp</last><affiliation>Georg-August Universität Göttingen</affiliation></author>
+      <pages>1-14</pages>
+      <abstract>Advances in inference methods have enabled language models to improve their predictions without additional training. These methods often prioritize raw performance over cost-effective compute usage. However, computational efficiency is key for real-world applications with resource constraints. We provide a systematic analysis of the inference scaling strategies <i>self-consistency</i>, <i>self-refinement</i>, <i>multi-agent debate</i>, and <i>mixture-of-agents</i>, to study their computational performance tradeoffs. We evaluate methods on two reasoning benchmarks (MMLU-Pro, BBH) and include extensive parameter configurations (e.g., scaling the number of parallel predictions, agents, and debate rounds) across different model sizes. Across 34 configurations and over 100 evaluations, we compute the Pareto-optimal front to select methods that achieve the best accuracy with the lowest computational budget.Notably, inference scaling improves accuracy by up to +7.1% points over chain-of-thought at the highest evaluated budgets (20× the CoT compute budget) on MMLU-Pro. With an equal computing budget, debate and mixture-of-agents outperform self-consistency by 1.3% and 2.7% points, respectively. While self-consistency saturates earlier, multi-agent gains persist, particularly on more complicated tasks. We identify a simple multi-agent design guideline: mixture-of-agents is most efficient when the number of parallel generations exceeds the number of sequential aggregations.</abstract>
+      <pdf hash="2e2af0e5" />
+      <bibkey>wunderlich-etal-2026-multi</bibkey>
+      <doi>10.18653/v1/2026.acl-srw.1</doi>
+    </paper>
+    </volume>
+  <volume id="tutorials" type="proceedings" ingest-date="2026-06-22">
+    
+    <meta>
+      <booktitle>Proceedings of the 64th Annual Meeting of the <fixed-case>A</fixed-case>ssociation for <fixed-case>C</fixed-case>omputational <fixed-case>L</fixed-case>inguistics (Volume 5: Tutorial Abstracts)</booktitle>
+      <editor><first>Jacob</first><last>Andreas</last></editor>
+      <editor><first>Kenton</first><last>Murray</last></editor>
+      <publisher>Association for Computational Linguistics</publisher>
+      <address>San Diego, California, USA</address>
+      <isbn>979-8-89176-394-4</isbn>
+      <month>July</month>
+      <year>2026</year>
+      <pdf hash="d647bb36" />
+      <venue>acl</venue>
+      <doi>10.18653/v1/2026.acl-tutorials</doi>
+    </meta>
+    <frontmatter>
+      
+      <pdf hash="56ebd577" />
+      <bibkey>acl-2026-tutorials</bibkey>
+      <doi>10.18653/v1/2026.acl-tutorials.0</doi>
+    </frontmatter>
+    <paper id="1">
+      
+      <title>Future of Work in the Age of <fixed-case>LLM</fixed-case>s</title>
+      <author id="zhiruo-wang" orcid="0000-0002-9839-8410" openreview="~Zora_Zhiruo_Wang1"><first>Zora</first><last>Wang</last><affiliation>Carnegie Mellon University</affiliation></author>
+      <author id="yijia-shao" orcid="0009-0005-9205-8609" openreview="~Yijia_Shao1"><first>Yijia</first><last>Shao</last><affiliation>Stanford University</affiliation></author>
+      <author><first>David</first><last>Nguyen</last><affiliation>Stanford University</affiliation></author>
+      <author id="diyi-yang" orcid="0000-0003-1220-3983" openreview="~Diyi_Yang2"><first>Diyi</first><last>Yang</last><affiliation>Stanford University</affiliation></author>
+      <pages>1-2</pages>
+      <abstract>The recent development of large language models (LLMs) has revolutionized the landscape of human work. These models possess the ability to follow complex human instructions and operate versatile computer software, enabling them to participate in, augment, or even automate realistic occupational tasks that once thought to be exclusive to humans. As LLMs are increasingly integrated into workplaces, they are already reshaping labor dynamics (Hoffmann et al., 2024; Demirci et al., 2025) and raising urgent concerns about job displacement, diminished human agency, and overreliance on automation (Hazra et al., 2025). As a result, the future of work is undergoing a profound transformation: How will human occupations and task requirements evolve over time? And what roles will LLM-based systems play, as they become increasingly capable collaborators and autonomous workers? And how can we build technological and data infrastructures to support human-AI collaboration? This tutorial will provide an overview of the future of work shaped by the interplay of LLMs and humans, examining the emerging challenges, opportunities, and ethical considerations in this dynamic landscape. We begin by examining the economic landscape of work and how NLP technologies drive automation, followed by methods for developing LLMs that augment human labor and recent advances in LLM-based agents. We then cover evaluation approaches for workplace contexts, including datasets, benchmarks, and metrics, and conclude with open questions on technical, human, and societal implications.</abstract>
+      <pdf hash="1c3c8ff5" />
+      <bibkey>wang-etal-2026-future</bibkey>
+      <doi>10.18653/v1/2026.acl-tutorials.1</doi>
+    </paper>
+    </volume>
+  <volume id="industry" type="proceedings" ingest-date="2026-06-22">
+    
+    <meta>
+      <booktitle>Proceedings of the 64th Annual Meeting of the <fixed-case>A</fixed-case>ssociation for <fixed-case>C</fixed-case>omputational <fixed-case>L</fixed-case>inguistics (Volume 6: Industry Track)</booktitle>
+      <editor><first>Yunyao</first><last>Li</last></editor>
+      <editor><first>Georg</first><last>Rehm</last></editor>
+      <editor><first>Mei</first><last>Tu</last></editor>
+      <publisher>Association for Computational Linguistics</publisher>
+      <address>San Diego, California, USA</address>
+      <isbn>979-8-89176-394-4</isbn>
+      <month>July</month>
+      <year>2026</year>
+      <venue>acl</venue>
+      <doi>10.18653/v1/2026.acl-industry</doi>
+    </meta>
+    <frontmatter>
+      
+      <pdf hash="573a76ac" />
+      <bibkey>acl-2026-industry</bibkey>
+      <doi>10.18653/v1/2026.acl-industry.0</doi>
+    </frontmatter>
+    <paper id="1">
+      
+      <title><fixed-case>ACL</fixed-case> 2026 Industry Track: Overview</title>
+      <author openreview="~Yunyao_Li2"><first>Yunyao</first><last>Li</last><affiliation>Adobe</affiliation></author>
+      <author id="georg-rehm" orcid="0000-0002-7800-1893" openreview="~Georg_Rehm1"><first>Georg</first><last>Rehm</last><affiliation>DFKI</affiliation></author>
+      <author id="mei-tu" orcid="0009-0005-6458-6973" openreview="~Mei_Tu2"><first>Mei</first><last>Tu</last><affiliation>Samsung</affiliation></author>
+      <pages>1-4</pages>
+      <pdf hash="dd385537" />
+      <bibkey>li-etal-2026-acl</bibkey>
+      <doi>10.18653/v1/2026.acl-industry.1</doi>
+    </paper>
+    </volume>
+  </collection>

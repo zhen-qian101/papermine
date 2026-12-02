@@ -1,17 +1,67 @@
-# Secrets — NEVER commit these
+# ---------------------------------------------------------------- secrets — NEVER commit
 config.local.toml
+config.local.toml*
+*.local.toml
 .env
+.env.*
+!.env.example
 *.key
+*.pem
 
-# Local data (large; lives on /mnt/sandisk anyway)
-data/
+# editor swap / backup copies (they can contain secrets in plain text)
+*.swp
+.*.swp
+*.swo
+*~
+*.bak
+*.bak*
+*.orig
+
+# Claude Code per-user settings and runtime files
+.claude/settings.local.json
+.claude/*.lock
+
+# ---------------------------------------------------------------- generated data
+# (normally under the storage root, but keep them out if pointed at the repo)
+/data/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
+pdfs/
+*.pdf
+!tests/fixtures/**/*.pdf
+*.part
+vault/
+exports/
+graph.html
+.locks/
+/cache/
 
-# Python
+# ---------------------------------------------------------------- Python
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
 venv/
 *.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---------------------------------------------------------------- dashboard (Node / Cloudflare)
+node_modules/
+dashboard/node_modules/
+dashboard/dist/
+dashboard/.wrangler/
+.wrangler/
+dashboard/.dev.vars
+
+# ---------------------------------------------------------------- OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

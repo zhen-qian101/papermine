@@ -1,1 +1,1 @@
-"""LLM layer — Gemma via Ollama Cloud (no Anthropic/Claude)."""
+"""LLM layer — models on Ollama Cloud (no Anthropic API calls)."""

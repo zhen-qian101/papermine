@@ -1,10 +1,15 @@
-"""Obsidian vault writer.
+"""Obsidian vault writer (a projection of the SQLite store).
 
-The knowledge base *is* a folder of markdown notes on /mnt/sandisk. Each paper is
-one note; each relationship is a ``[[wikilink]]`` that Obsidian renders as an
-edge in its graph view. Theme notes act as Maps-of-Content (MOC) hubs so related
-papers cluster. Because links are plain text and notes are keyed by a stable
-slug, re-adding or cross-linking papers is naturally incremental.
+Each paper is one note; each relationship is a ``[[wikilink]]`` that Obsidian
+renders as an edge in its graph view. Theme notes act as Maps-of-Content (MOC)
+hubs so related papers cluster.
+
+Generated notes carry ``generated_by: papermine`` in their frontmatter and keep
+the generated body between ``%% papermine:begin %%`` / ``%% papermine:end %%``.
+Anything you write *below the end marker* survives regeneration, and pruning
+only ever deletes files papermine generated (never your own notes).
+LLM/OpenAlex text is neutralised before writing (no raw HTML, image embeds or
+injected wikilinks).
 
 Vault layout (under storage.root/vault):
     papers/<slug>.md      one per paper
@@ -22,6 +27,12 @@ from ..config import CFG
 
 _WS = re.compile(r"\s+")
 _UNSAFE = re.compile(r"[^a-z0-9\- ]+")
+
+GENERATED_KEY = "generated_by: papermine"
+BEGIN = "%% papermine:begin — generated from the papermine DB; edits above the end marker are overwritten %%"
+END = "%% papermine:end — write your own notes below this line %%"
+_BEGIN_PREFIX = "%% papermine:begin"
+_END_PREFIX = "%% papermine:end"
 
 
 def _slugify(text: str) -> str:
@@ -50,12 +61,83 @@ def paper_note_name(slug: str) -> str:
     return slug
 
 
+# --------------------------------------------------------------------------- sanitising
+def md_text(s: Optional[str]) -> str:
+    """Neutralise untrusted text for markdown: no raw HTML, no image/note
+    embeds, no injected wikilinks."""
+    s = (s or "").replace("<", "&lt;")
+    s = s.replace("![", "!\\[")
+    s = s.replace("[[", "\\[\\[").replace("]]", "\\]\\]")
+    return s
+
+
+def _alias(s: Optional[str]) -> str:
+    """Text safe inside a ``[[target|alias]]`` wikilink."""
+    s = _WS.sub(" ", s or "").strip()
+    return (s.replace("|", "/").replace("[", "(").replace("]", ")")
+             .replace("<", "&lt;")) or "untitled"
+
+
 def _yaml_list(items) -> str:
     if not items:
         return "[]"
     return "\n" + "\n".join(f"  - {json.dumps(str(i), ensure_ascii=False)}" for i in items)
 
 
+# --------------------------------------------------------------------------- ownership
+def _frontmatter(text: str) -> str:
+    if not text.startswith("---\n"):
+        return ""
+    end = text.find("\n---", 4)
+    return text[4:end] if end != -1 else ""
+
+
+def is_generated(text: str) -> bool:
+    """True if a note was written by papermine (marker, or a pre-v0.3 signature)."""
+    fm = _frontmatter(text)
+    if GENERATED_KEY in fm:
+        return True
+    # pre-v0.3 paper note / theme hub written by papermine (no marker yet)
+    if "\nopenalex: " in "\n" + fm and "\ndepth: " in "\n" + fm:
+        return True
+    return "tags:\n  - theme" in fm and "Papers in this theme:" in text
+
+
+def _is_generated_file(path: Path) -> bool:
+    try:
+        return is_generated(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _user_tail(path: Path) -> str:
+    """User-written content to carry over when regenerating ``path``."""
+    if not path.exists():
+        return ""
+    try:
+        old = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    idx = old.find(_END_PREFIX)
+    if idx != -1:
+        nl = old.find("\n", idx)
+        return old[nl + 1:].strip("\n") if nl != -1 else ""
+    if is_generated(old):
+        return ""
+    return old.strip("\n")  # a user's own file at this path: keep all of it
+
+
+def _write_generated(path: Path, frontmatter: list[str], body: list[str]) -> Path:
+    tail = _user_tail(path)
+    lines = ["---", *frontmatter, GENERATED_KEY, "---", "", BEGIN, "", *body, "", END]
+    text = "\n".join(lines) + "\n"
+    if tail:
+        text += "\n" + tail + "\n"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+# --------------------------------------------------------------------------- notes
 def write_paper_note(
     *,
     slug: str,
@@ -73,24 +155,26 @@ def write_paper_note(
     methods: str,
     summary: str,
     themes: list[str],
-    related: list[dict],   # [{slug, title, rel, theme, reason}]
+    related: list[dict],   # [{slug, title, theme|None, reason}]
 ) -> Path:
-    """Write/overwrite one paper note. Returns the file path."""
-    lines: list[str] = ["---"]
-    lines.append(f"title: {json.dumps(title, ensure_ascii=False)}")
-    lines.append(f"year: {year if year else 'null'}")
-    lines.append(f"authors:{_yaml_list(authors)}")
+    """Write/regenerate one paper note (user text below the end marker is kept)."""
+    fm = [
+        f"title: {json.dumps(title, ensure_ascii=False)}",
+        f"year: {year if year else 'null'}",
+        f"authors:{_yaml_list(authors)}",
+    ]
     if venue:
-        lines.append(f"venue: {json.dumps(venue, ensure_ascii=False)}")
+        fm.append(f"venue: {json.dumps(venue, ensure_ascii=False)}")
     if doi:
-        lines.append(f"doi: {json.dumps(doi, ensure_ascii=False)}")
-    lines.append(f"openalex: {openalex_id}")
-    lines.append(f"cited_by: {cited_by}")
-    lines.append(f"depth: {depth}")
-    lines.append(f"tags:{_yaml_list(['paper'] + [f'theme/{theme_slug(t)}' for t in themes])}")
-    lines.append("---")
-    lines.append("")
-    lines.append(f"# {title}")
+        fm.append(f"doi: {json.dumps(doi, ensure_ascii=False)}")
+    fm += [
+        f"openalex: {openalex_id}",
+        f"cited_by: {cited_by}",
+        f"depth: {depth}",
+        f"tags:{_yaml_list(['paper'] + [f'theme/{theme_slug(t)}' for t in themes])}",
+    ]
+
+    body: list[str] = [f"# {md_text(title)}"]
     meta = " · ".join(x for x in [
         ", ".join(authors[:6]) + (" et al." if len(authors) > 6 else ""),
         str(year) if year else None,
@@ -98,81 +182,71 @@ def write_paper_note(
         f"{cited_by} citations",
     ] if x)
     if meta:
-        lines.append(f"*{meta}*")
+        body.append(f"*{md_text(meta)}*")
     if pdf_path:
-        lines.append(f"\nPDF: `{pdf_path}`")
-    lines.append("")
-
-    lines.append("## Main contribution")
-    lines.append(contribution or "_pending_")
-    lines.append("\n## Dataset")
-    lines.append(dataset or "_pending_")
-    lines.append("\n## Approach / methodology")
-    lines.append(methods or "_pending_")
+        body.append(f"\nPDF: `{pdf_path.replace('`', '')}`")
+    body.append("")
+    body.append("## Main contribution")
+    body.append(md_text(contribution) or "_pending_")
+    body.append("\n## Dataset")
+    body.append(md_text(dataset) or "_pending_")
+    body.append("\n## Approach / methodology")
+    body.append(md_text(methods) or "_pending_")
     if summary:
-        lines.append("\n## Summary")
-        lines.append(summary)
+        body.append("\n## Summary")
+        body.append(md_text(summary))
 
     if themes:
-        lines.append("\n## Themes")
-        lines.append(" ".join(f"[[{theme_slug(t)}|{t}]]" for t in themes))
+        body.append("\n## Themes")
+        body.append(" ".join(f"[[{theme_slug(t)}|{_alias(t)}]]" for t in themes))
 
     if related:
-        lines.append("\n## Builds on / related works")
-        # Group by theme for readability
+        body.append("\n## Builds on / related works")
         by_theme: dict[str, list[dict]] = {}
         for r in related:
-            by_theme.setdefault(r.get("theme") or "Other", []).append(r)
-        for theme, items in by_theme.items():
-            lines.append(f"\n**{theme}**")
-            for r in items:
-                link = f"[[{r['slug']}|{r['title']}]]"
-                reason = f" — {r['reason']}" if r.get("reason") else ""
-                lines.append(f"- {link}{reason}")
+            by_theme.setdefault(r.get("theme") or "", []).append(r)
+        for theme in sorted(by_theme, key=lambda t: (t == "", t)):
+            body.append(f"\n**{md_text(theme) if theme else 'Also cites (in this base)'}**")
+            for r in by_theme[theme]:
+                link = f"[[{r['slug']}|{_alias(r['title'])}]]"
+                reason = f" — {md_text(r['reason'])}" if r.get("reason") else ""
+                body.append(f"- {link}{reason}")
 
-    path = _papers_dir() / f"{slug}.md"
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return path
+    return _write_generated(_papers_dir() / f"{slug}.md", fm, body)
 
 
-def clear_theme_hubs() -> None:
-    """Remove all theme hub notes (rebuilt fresh from the DB)."""
-    d = _themes_dir()
-    for f in d.glob("*.md"):
-        f.unlink()
+def write_theme_note(theme: str, members: list[tuple[str, str]]) -> Path:
+    """Write/regenerate one theme hub listing ``members`` [(slug, title)]."""
+    path = _themes_dir() / f"{theme_slug(theme)}.md"
+    fm = [f"title: {json.dumps(theme, ensure_ascii=False)}", "tags:\n  - theme"]
+    body = [f"# {md_text(theme)}", "", "Papers in this theme:", ""]
+    seen: set[str] = set()
+    for slug, title in sorted(members, key=lambda m: (m[1] or "").lower()):
+        if slug in seen:
+            continue
+        seen.add(slug)
+        body.append(f"- [[{slug}|{_alias(title)}]]")
+    return _write_generated(path, fm, body)
 
 
-def prune_papers(valid_slugs: set[str]) -> int:
-    """Delete paper notes whose slug isn't in the current DB (orphans). Returns count."""
-    d = _papers_dir()
+def clear_theme_hubs(keep: Optional[set[str]] = None) -> int:
+    """Delete papermine-generated theme hubs whose slug is not in ``keep``.
+    User-created notes in themes/ are never touched. Returns count."""
+    keep = keep or set()
     n = 0
-    for f in d.glob("*.md"):
-        if f.stem not in valid_slugs:
+    for f in _themes_dir().glob("*.md"):
+        if f.stem not in keep and _is_generated_file(f):
             f.unlink()
             n += 1
     return n
 
 
-def upsert_theme_note(theme: str, paper_slug: str, paper_title: str) -> Path:
-    """Add a paper to a theme hub note (create if missing), avoiding duplicates."""
-    tslug = theme_slug(theme)
-    path = _themes_dir() / f"{tslug}.md"
-    link_line = f"- [[{paper_slug}|{paper_title}]]"
-    if path.exists():
-        content = path.read_text(encoding="utf-8")
-        if f"[[{paper_slug}|" in content or f"[[{paper_slug}]]" in content:
-            return path
-        content = content.rstrip() + "\n" + link_line + "\n"
-        path.write_text(content, encoding="utf-8")
-        return path
-    header = (
-        "---\n"
-        f"title: {json.dumps(theme, ensure_ascii=False)}\n"
-        "tags:\n  - theme\n"
-        "---\n\n"
-        f"# {theme}\n\n"
-        "Papers in this theme:\n\n"
-        f"{link_line}\n"
-    )
-    path.write_text(header, encoding="utf-8")
-    return path
+def prune_papers(valid_slugs: set[str]) -> int:
+    """Delete papermine-generated paper notes whose slug isn't in the DB.
+    User-created notes in papers/ are never touched. Returns count."""
+    n = 0
+    for f in _papers_dir().glob("*.md"):
+        if f.stem not in valid_slugs and _is_generated_file(f):
+            f.unlink()
+            n += 1
+    return n

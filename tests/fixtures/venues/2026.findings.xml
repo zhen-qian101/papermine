@@ -1,0 +1,176 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<collection id="2026.findings">
+  <volume id="eacl" type="proceedings" ingest-date="2026-03-13">
+    
+    <meta>
+      <booktitle>Findings of the <fixed-case>A</fixed-case>ssociation for <fixed-case>C</fixed-case>omputational <fixed-case>L</fixed-case>inguistics: <fixed-case>EACL</fixed-case> 2026</booktitle>
+      <editor><first>Vera</first><last>Demberg</last></editor>
+      <editor><first>Kentaro</first><last>Inui</last></editor>
+      <editor><first>Lluís</first><last>Marquez</last></editor>
+      <publisher>Association for Computational Linguistics</publisher>
+      <address>Rabat, Morocco</address>
+      <isbn>979-8-89176-386-9</isbn>
+      <month>March</month>
+      <year>2026</year>
+      <venue>findings</venue>
+      <doi>10.18653/v1/2026.findings-eacl</doi>
+    </meta>
+    <frontmatter>
+      
+      <pdf hash="c9bc05e1" />
+      <bibkey>findings-2026-eacl</bibkey>
+      <doi>10.18653/v1/2026.findings-eacl.0</doi>
+    </frontmatter>
+    <paper id="1">
+      
+      <title>Unveiling the Deficiencies of Pre-trained Text-and-Layout Models in Real-world Visually-rich Document Information Extraction</title>
+      <author id="chong-zhang" orcid="0009-0002-6083-7593" openreview="~Chong_Zhang3"><first>Chong</first><last>Zhang</last><affiliation>MiroMind</affiliation></author>
+      <author id="yixi-zhao" orcid="0009-0002-3168-2641" openreview="~Yixi_Zhao1"><first>Yixi</first><last>Zhao</last></author>
+      <author id="yulu-xie" orcid="0009-0003-6791-4501" openreview="~Yulu_Xie1"><first>Yulu</first><last>Xie</last></author>
+      <author id="chenshu-yuan" orcid="0000-0003-0778-1797" openreview="~Chenshu_Yuan1"><first>Chenshu</first><last>Yuan</last></author>
+      <author id="yi-tu" orcid="0000-0002-2184-4443" openreview="~Yi_Tu2"><first>Yi</first><last>Tu</last></author>
+      <author id="ya-guo" orcid="0000-0002-9242-493X" openreview="~Ya_Guo2"><first>Ya</first><last>Guo</last><affiliation>Ant Group</affiliation></author>
+      <author id="mingxu-chai" orcid="0009-0003-7789-2414" openreview="~Mingxu_Chai1"><first>Mingxu</first><last>Chai</last></author>
+      <author id="ziyu-shen" orcid="0009-0002-0831-3063" openreview="~Ziyu_Shen3"><first>Ziyu</first><last>Shen</last></author>
+      <author id="yue-zhang-5444" orcid="0009-0003-6828-5444" openreview="~Yue_Zhang26"><first>Yue</first><last>Zhang</last><affiliation>ATOM INFINITE PTE. LTD.</affiliation></author>
+      <author id="qi-zhang" orcid="0000-0003-0947-4942" openreview="~Qi_Zhang8"><first>Qi</first><last>Zhang</last><affiliation>Fudan University</affiliation></author>
+      <pages>1-16</pages>
+      <abstract>Recently developed pre-trained text-and-layout models (PTLMs) have shown remarkable success in multiple information extraction tasks on visually-rich documents (VrDs). However, despite achieving extremely high performance on benchmarks, their real-world performance falls short of expectations. Owing to this issue, we investigate the prevailing evaluation pipeline to reveal that: (1) The inadequate annotations within benchmark datasets introduce spurious correlations between task inputs and labels, which would lead to overly-optimistic estimation of model performance. (2) The evaluation solely relies on the performance on benchmarks and is insufficient to comprehensively explore the capabilities of methods in real-world scenarios. These problems impede the prevailing evaluation pipeline from reflecting the real-world performance of methods, misleading the design choices of method optimization. In this work, we introduce EC-FUNSD, an entity-centric dataset crafted for benchmarking information extraction from visually-rich documents. This dataset contains diverse layouts and high-quality annotations. Additionally, this dataset disentangles the falsely-coupled segment and entity annotations that arises from the block-level annotation of FUNSD. Using the proposed dataset, we evaluate the real-world information extraction capabilities of PTLMs from multiple aspects, including their absolute performance, as well as generalization, robustness and fairness. The results indicate that prevalent PTLMs do not perform as well as anticipated in real-world information extraction scenarios. We hope that our study can inspire reflection on the directions of PTLM development.</abstract>
+      <pdf hash="c21e066b" />
+      <attachment hash="f7d19aa3" type="checklist">2026.findings-eacl.1.checklist.pdf</attachment>
+      <bibkey>zhang-etal-2026-unveiling</bibkey>
+      <doi>10.18653/v1/2026.findings-eacl.1</doi>
+    </paper>
+    </volume>
+  <volume id="acl" type="proceedings" ingest-date="2026-06-22">
+    
+    <meta>
+      <booktitle>Findings of the <fixed-case>A</fixed-case>ssociation for <fixed-case>C</fixed-case>omputational <fixed-case>L</fixed-case>inguistics: <fixed-case>ACL</fixed-case> 2026</booktitle>
+      <editor><first>Maria</first><last>Liakata</last></editor>
+      <editor id="viviane-moreira"><first>Viviane P.</first><last>Moreira</last></editor>
+      <editor><first>Jiajun</first><last>Zhang</last></editor>
+      <editor><first>David</first><last>Jurgens</last></editor>
+      <publisher>Association for Computational Linguistics</publisher>
+      <address>San Diego, California, United States</address>
+      <isbn>979-8-89176-395-1</isbn>
+      <month>July</month>
+      <year>2026</year>
+      <venue>findings</venue>
+      <doi>10.18653/v1/2026.findings-acl</doi>
+    </meta>
+    <frontmatter>
+      
+      <pdf hash="814cef5b" />
+      <bibkey>findings-2026-acl</bibkey>
+      <doi>10.18653/v1/2026.findings-acl.0</doi>
+    </frontmatter>
+    <paper id="1">
+      
+      <title><fixed-case>I</fixed-case> Don’t Need Solution. <fixed-case>I</fixed-case> Need Emotional Support : Empathetic <fixed-case>LLM</fixed-case>s based on Emotional Validation</title>
+      <author id="suhyune-son" orcid="0000-0002-5835-5635" openreview="~Suhyune_Son1"><first>Suhyune</first><last>Son</last><affiliation>Korea University</affiliation></author>
+      <author id="jungwoo-lim" orcid="0000-0001-8988-2270" openreview="~Jungwoo_Lim1"><first>Jungwoo</first><last>Lim</last></author>
+      <author id="myunghoon-kang" orcid="0000-0003-3257-3885" openreview="~Myunghoon_Kang1"><first>Myunghoon</first><last>Kang</last><affiliation>Korea University</affiliation></author>
+      <author id="seongtae-hong" orcid="0009-0002-2073-7731" openreview="~Seongtae_Hong2"><first>Seongtae</first><last>Hong</last><affiliation>Korea University</affiliation></author>
+      <author id="yuna-hur" orcid="0000-0001-5997-1627" openreview="~Yuna_Hur1"><first>Yuna</first><last>Hur</last></author>
+      <author id="evelyn-h-zi" orcid="0009-0009-8333-2302" openreview="~Evelyn_H._Zi1"><first>Evelyn H.</first><last>Zi</last></author>
+      <author id="heui-seok-lim" orcid="0000-0002-9269-1157" openreview="~Heuiseok_Lim1"><first>Heuiseok</first><last>Lim</last></author>
+      <pages>1-26</pages>
+      <abstract>Empathy plays a crucial role in prosocial behavior and supportive human interactions. According to emotional validation theory, effective empathetic conversations require observing and reflecting on the help-seeker’s situation before offering emotional support and guidance. While recent advancements in large language models (LLMs) have enabled fluent and coherent dialogue generation, our preliminary study reveals that existing LLMs struggle to generate emotional support response. Instead, they tend to offer repetitive solutions without sufficiently considering the emotional needs of help-seekers. To address this limitation, we propose <b>EVA</b>: empathetic LLMs with <b>E</b>motional <b>VA</b>lidation. EVA enhances empathetic response generation through a two-stage training process: empathy acquisition and emotional validation alignment. For the emotional validation alignment, we introduce the Emotional Validation Aware Dataset (EVAD), which is annotated with levels of emotional validation theory as conversations progress. Additionally, we propose EVAEval, a novel evaluation metric designed to assess whether a model-generated response aligns with emotional validation theory. Experimental results demonstrate that the EVA method significantly improves empathetic response generation, achieving superior performance in both automatic and human evaluations. Furthermore, comprehensive analyses confirm that the EVA method effectively mitigates patterned responses while ensuring adherence to emotional validation principles.</abstract>
+      <pdf hash="09cca198" />
+      <attachment hash="2345f203" type="checklist">2026.findings-acl.1.checklist.pdf</attachment>
+      <bibkey>son-etal-2026-dont</bibkey>
+      <doi>10.18653/v1/2026.findings-acl.1</doi>
+    </paper>
+    <paper id="2">
+      
+      <title>Extraction of Texters’ Explicit Emotion Expressions in Crisis Conversations</title>
+      <author id="greg-buda" orcid="0009-0009-1829-6691" openreview="~Greg_Buda1"><first>Greg</first><last>Buda</last><affiliation>Crisis Text Line</affiliation></author>
+      <author id="ignacio-j-tripodi" orcid="0000-0003-3066-4273" openreview="~Ignacio_J._Tripodi1"><first>Ignacio J.</first><last>Tripodi</last><affiliation>Crisis Text Line</affiliation></author>
+      <author id="kelly-l-zuromski" orcid="0000-0002-4798-898X" openreview="~Kelly_L._Zuromski1"><first>Kelly L.</first><last>Zuromski</last><affiliation>Crisis Text Line</affiliation></author>
+      <author id="margaret-meagher" orcid="0009-0003-3563-9621" openreview="~Margaret_Meagher1"><first>Margaret</first><last>Meagher</last><affiliation>Crisis Text Line</affiliation></author>
+      <author id="elizabeth-a-olson" orcid="0000-0003-4617-8050" openreview="~Elizabeth_A._Olson1"><first>Elizabeth A.</first><last>Olson</last><affiliation>Crisis Text Line</affiliation></author>
+      <pages>27-44</pages>
+      <abstract>Understanding the emotions that individuals in crisis express is a clinically relevant goal. Here, we introduce an automated method for extracting present and past personal emotion expressions from text-based crisis conversations, enabling nuanced analyses of how these emotional profiles vary by age. We develop a three-tier emotion taxonomy and leverage both real conversation data and synthetic sentences to train a transformer-based model that captures contextual distinctions between true personal emotion expressions and other mentions. Our RoBERTa-based classifier outperforms both a regex baseline and a model trained only on real conversation data, achieving an F1 score of 0.856. Subsequent analysis of 338,924 crisis conversations shows that age is correlated with distinct patterns in emotional expressions. These findings underscore the clinical value of age-sensitive emotion analysis and constitute an initial step toward characterizing lexical variations across demographic groups.</abstract>
+      <pdf hash="6ff3c185" />
+      <attachment hash="43388a4f" type="checklist">2026.findings-acl.2.checklist.pdf</attachment>
+      <bibkey>buda-etal-2026-extraction</bibkey>
+      <doi>10.18653/v1/2026.findings-acl.2</doi>
+    </paper>
+    </volume>
+  <volume id="emnlp" type="proceedings" ingest-date="2026-10-21">
+    
+    <meta>
+      <booktitle>Findings of the <fixed-case>A</fixed-case>ssociation for <fixed-case>C</fixed-case>omputational <fixed-case>L</fixed-case>inguistics: <fixed-case>EMNLP</fixed-case> 2026</booktitle>
+      <editor><first>Hung-Yi</first><last>Lee</last></editor>
+      <editor><first>Sunipa</first><last>Dev</last></editor>
+      <editor><first>Jessy</first><last>Li</last></editor>
+      <editor><first>Desmond</first><last>Elliott</last></editor>
+      <publisher>Association for Computational Linguistics</publisher>
+      <address>Budapest, Hungary</address>
+      <isbn>979-8-89176-462-0</isbn>
+      <month>October</month>
+      <year>2026</year>
+      <sig>sigdat</sig>
+      <venue>findings</venue>
+      <doi>10.18653/2026.findings-emnlp</doi>
+    </meta>
+    <frontmatter>
+      
+      <pdf hash="1de990bc" />
+      <bibkey>findings-2026-emnlp</bibkey>
+      <doi>10.18653/2026.findings-emnlp.0</doi>
+    </frontmatter>
+    <paper id="1">
+      
+      <title>A Rising Tide Lifts All Boats: <fixed-case>MTQE</fixed-case> Rewards for Idioms Improve General Translation Quality</title>
+      <author id="ishika-agarwal" orcid="0009-0002-7249-3847"><first>Ishika</first><last>Agarwal</last></author>
+      <author id="zhenlin-he" orcid="0009-0005-8157-1650"><first>Zhenlin</first><last>He</last></author>
+      <author><first>Dhruva</first><last>Patil</last><affiliation>Amazon</affiliation></author>
+      <author id="dilek-hakkani-tur" orcid="0000-0001-5246-2117"><first>Dilek</first><last>Hakkani-Tür</last><affiliation>University of Illinois at Urbana-Champaign</affiliation></author>
+      <pages>1-12</pages>
+      <abstract>Non-compositional expressions (e.g., idioms, proverbs, and metaphors) pose significant challenges for neural machine translation systems because their meanings cannot be derived from individual words alone. These expressions encode rich, cultural meaning, and have both figurative and literal meanings, making accurate translation difficult. Because models are fairly good at translating compositional text, we investigate GRPO-style fine-tuning using Machine Translation Quality Estimation (MTQE) models as reward functions. Using Chinese and Hindi idiom datasets, we find that idiom translation abilities improve by ~13 points, general, non-idiomatic translation implicitly improves by ~8 points, and cross-lingual translation abilities (trained on one language, evaluated on another) improves by ~6 points. Overall, our work quantifies the non-compositional translation gap and offers insights for developing LLMs with stronger cross-cultural and figurative language understanding.</abstract>
+      <pdf hash="3863e203" />
+      <bibkey>agarwal-etal-2026-rising</bibkey>
+      <doi>10.18653/2026.findings-emnlp.1</doi>
+    </paper>
+    </volume>
+  <volume id="aacl" type="proceedings" ingest-date="2026-10-31">
+    
+    <meta>
+      <booktitle>Findings of the <fixed-case>A</fixed-case>ssociation for <fixed-case>C</fixed-case>omputational <fixed-case>L</fixed-case>inguistics: <fixed-case>IJCNLP</fixed-case>-<fixed-case>AACL</fixed-case> 2026</booktitle>
+      <editor><first>Yue</first><last>Zhang</last></editor>
+      <editor><first>Ruifeng</first><last>Xu</last></editor>
+      <editor><first>Ayu</first><last>Purwarianti</last></editor>
+      <editor><first>Tong</first><last>Rong</last></editor>
+      <editor><first>Jun</first><last>Suzuki</last></editor>
+      <publisher>Association for Computational Linguistics</publisher>
+      <address>Hengqin, China</address>
+      <isbn>979-8-89176-444-6</isbn>
+      <month>November</month>
+      <year>2026</year>
+      <venue>findings</venue>
+      <doi>10.18653/2026.findings-aacl</doi>
+    </meta>
+    <frontmatter>
+      
+      <pdf hash="70756075" />
+      <bibkey>findings-2026-aacl</bibkey>
+      <doi>10.18653/2026.findings-aacl.0</doi>
+    </frontmatter>
+    <paper id="1">
+      
+      <title><fixed-case>YUE</fixed-case>-<fixed-case>PUB</fixed-case>: A <fixed-case>C</fixed-case>antonese Pragmatic Understanding Benchmark</title>
+      <author id="chengyan-wu" orcid="0009-0008-9426-3843" openreview="~Chengyan_Wu2"><first>Chengyan</first><last>Wu</last><affiliation>SUN YAT-SEN UNIVERSITY</affiliation></author>
+      <author id="ziwei-gong" orcid="0009-0006-1720-1134" openreview="~Ziwei_Gong1"><first>Ziwei</first><last>Gong</last><affiliation>Columbia University</affiliation></author>
+      <author id="jinzhi-chen" orcid="0009-0005-6966-2963" openreview="~Jinzhi_Chen1"><first>Jinzhi</first><last>Chen</last><affiliation>South China Normal University</affiliation></author>
+      <author id="mengmeng-su" orcid="0009-0002-7360-860X" openreview="~Mengmeng_Su1"><first>Mengmeng</first><last>Su</last></author>
+      <author id="yun-xue" orcid="0000-0002-4048-5298" openreview="~Yun_Xue1"><first>Yun</first><last>Xue</last></author>
+      <author id="bolei-ma" orcid="0009-0000-0511-550X" openreview="~Bolei_Ma1"><first>Bolei</first><last>Ma</last><affiliation>Ludwig-Maximilians-Universität München and University of Maryland, College Park</affiliation></author>
+      <pages>1-22</pages>
+      <abstract>Pragmatic understanding remains a fundamental challenge in natural language processing, particularly for underrepresented languages such as Cantonese. To alleviate the scarcity of resources in this area, we introduce YUE-PUB, the first large-scale pragmatic understanding benchmark for Cantonese. Constructed from the PUB dataset through automatic translation with human verification for quality assurance, YUE-PUB covers three core pragmatic phenomena: Implicature, Presupposition, and Reference. We conduct systematic experiments across multiple baseline models to evaluate their performance under several cross-lingual transfer settings, compare models with and without pragmatic topic awareness, and further analyze their sensitivity to different pragmatic phenomena as well as their Chain-of-Thought (CoT) reasoning behavior. Experimental results show that current large language models still exhibit substantial limitations in Cantonese pragmatic understanding, underscoring the value of YUE-PUB as an important resource for advancing pragmatic reasoning research in low-resource languages.</abstract>
+      <pdf hash="52531f04" />
+      <bibkey>wu-etal-2026-yue</bibkey>
+      <doi>10.18653/2026.findings-aacl.1</doi>
+    </paper>
+    </volume>
+</collection>

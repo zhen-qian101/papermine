@@ -1,1 +1,2 @@
-"""Metadata & PDF sources: OpenAlex (graph), arXiv/Unpaywall (PDFs), DBLP (venues)."""
+"""Metadata & PDF sources: OpenAlex (citation graph), Semantic Scholar, venue
+registries (``sources/venues``) and PDF download/extraction."""

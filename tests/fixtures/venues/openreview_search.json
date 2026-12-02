@@ -1,0 +1,196 @@
+{
+ "notes": [
+  {
+   "id": "jPgQvPpJTX",
+   "forum": "jPgQvPpJTX",
+   "number": 17547,
+   "cdate": 1777818733187,
+   "pdate": 1790273461372,
+   "odate": 1794990502850,
+   "invitations": [
+    "NeurIPS.cc/2026/Conference/-/Submission",
+    "NeurIPS.cc/2026/Conference/-/Post_Submission",
+    "NeurIPS.cc/2026/Conference/Submission17547/-/Full_Submission",
+    "NeurIPS.cc/2026/Conference/-/Edit",
+    "NeurIPS.cc/2026/Conference/Submission17547/-/Camera_Ready_Revision"
+   ],
+   "content": {
+    "venue": {
+     "value": "NeurIPS 2026 poster"
+    },
+    "title": {
+     "value": "Selective Answering for Medical VQA via Parallel Independent Claim Verification"
+    },
+    "abstract": {
+     "value": "Medical visual question answering is a safety-critical decision problem in which abstaining on inputs the image cannot support matters as much as answer accuracy. Existing inference-time agentic methods address hallucination by adding a verification step, but they collapse the final decision at a single language-model judge that integrates all evidence in one prompt and is systematically biased toward declaring inputs answerable. We propose PICV (Parallel Independent Claim Verification), which reformulates selective medical VQA as independent claim verification with transparent aggregation: the question is decomposed into a small set of typed visual claims, each is verified by an isolated prompt with no access to the other verdicts, and the verdicts are combined by a deterministic rule rather than another model, yielding an answer/abstain decision together with a typed unanswerability reason. We evaluate PICV efficiently on an automated answerability benchmark we construct over two public radiology datasets via three reproducible corruption procedures, requiring neither heavy VLM judging nor human annotation at evaluation time. Across four VLM backbones, PICV consistently outperforms strong prompting and agentic baselines; ablations attribute the gains specifically to per-claim isolation and rule-based aggregation rather than to agentic decomposition alone."
+    },
+    "pdf": {
+     "value": "/pdf/a2077a81e2f264aab111b7a20743ed46a9315500.pdf"
+    },
+    "venueid": {
+     "value": "NeurIPS.cc/2026/Conference"
+    },
+    "authorids": {
+     "value": [
+      "~Donghee_Han1",
+      "~Jiwon_Jeong3",
+      "~Mun_Yong_Yi2"
+     ]
+    },
+    "authors": {
+     "value": [
+      "Donghee Han",
+      "Jiwon Jeong",
+      "Mun Yong Yi"
+     ]
+    }
+   }
+  },
+  {
+   "id": "iB7Jo0DIUm",
+   "forum": "iB7Jo0DIUm",
+   "number": 11924,
+   "cdate": 1777644575675,
+   "pdate": 1790273159086,
+   "odate": 1794990453794,
+   "invitations": [
+    "NeurIPS.cc/2026/Conference/-/Submission",
+    "NeurIPS.cc/2026/Conference/-/Post_Submission",
+    "NeurIPS.cc/2026/Conference/Submission11924/-/Full_Submission",
+    "NeurIPS.cc/2026/Conference/-/Edit",
+    "NeurIPS.cc/2026/Conference/Submission11924/-/Camera_Ready_Revision"
+   ],
+   "content": {
+    "venue": {
+     "value": "NeurIPS 2026 poster"
+    },
+    "title": {
+     "value": "DECEIVE-AFC: Adversarial Claim Attacks against Search-Enabled LLM-based Fact-Checking Systems"
+    },
+    "abstract": {
+     "value": "Fact-checking systems with search-enabled large language models (LLMs) have shown strong potential for verifying claims by dynamically retrieving external evidence. However, the robustness of such systems against adversarial attacks remains insufficiently understood. In this work, we study adversarial claim attacks against search-enabled LLM-based fact-checking systems under a realistic input-only threat model. We propose DECEIVE-AFC, an agent-based attack framework that integrates novel claim-level attack strategies with adversarial claim validity evaluation principles. DECEIVE-AFC systematically explores diverse attack trajectories that disrupt search behavior, evidence retrieval, and LLM-based reasoning without requiring access to evidence sources or model internals. Extensive evaluations on benchmark datasets and real-world systems demonstrate that our attacks substantially degrade verification performance, reducing accuracy from 78.7% to 53.7%, while significantly outperforming existing claim-based attack baselines and exhibiting strong cross-system transferability."
+    },
+    "pdf": {
+     "value": "/pdf/ddb5ecd896c72efb8c0e7324bcda2d4d4cdb04ad.pdf"
+    },
+    "venueid": {
+     "value": "NeurIPS.cc/2026/Conference"
+    },
+    "authorids": {
+     "value": [
+      "~Haoran_Ou1",
+      "~Kangjie_Chen1",
+      "~Gelei_Deng1",
+      "~Hangcheng_Liu1",
+      "~Jie_Zhang11",
+      "~Tianwei_Zhang1",
+      "~Kwok-Yan_Lam1"
+     ]
+    },
+    "authors": {
+     "value": [
+      "Haoran Ou",
+      "Kangjie Chen",
+      "Gelei Deng",
+      "Hangcheng Liu",
+      "Jie Zhang",
+      "Tianwei Zhang",
+      "Kwok-Yan Lam"
+     ]
+    }
+   }
+  },
+  {
+   "id": "Ye0G2Uemjp",
+   "forum": "Ye0G2Uemjp",
+   "number": 34434,
+   "cdate": 1777971668225,
+   "pdate": 1790274484006,
+   "odate": 1794990633892,
+   "invitations": [
+    "NeurIPS.cc/2026/Conference/-/Submission",
+    "NeurIPS.cc/2026/Conference/-/Post_Submission",
+    "NeurIPS.cc/2026/Conference/Submission34434/-/Full_Submission",
+    "NeurIPS.cc/2026/Conference/-/Edit",
+    "NeurIPS.cc/2026/Conference/Submission34434/-/Camera_Ready_Revision"
+   ],
+   "content": {
+    "venue": {
+     "value": "NeurIPS 2026 poster"
+    },
+    "title": {
+     "value": "CCV: Compositional Consensus Verification for Multimodal Geometry Reasoning"
+    },
+    "abstract": {
+     "value": "Multimodal geometry reasoning requires models to jointly perceive diagrams and perform symbolic derivations. Test-time verification methods such as majority voting assume voter errors are roughly independent, but in geometry this assumption breaks down: all candidates perceive the same diagram, so perceptual biases cascade into correlated errors that produce confident but wrong consensus. We introduce SKETCH, a format that decomposes each candidate into a neural pathway (the model's stated answer, or claim) and a symbolic pathway (visual grounding → typed DSL → deterministic execution). The two pathways are decoded in the same rollout and are positively correlated, yet their agreement is strongly diagnostic: on our main model, a candidate's claim matches its execution about four times as often when the execution is correct as when it is wrong. Our method, Compositional Consensus Verification (CCV), gates consensus on this cross-channel agreement, so each concordant vote is far more precise than a raw majority vote. Given a pool of SKETCH candidates from a LoRA-tuned generator, CCV needs no external scorer and no additional model calls. Across four geometry evaluation sets, CCV reaches 81.0% accuracy, +10.4 pp over majority voting. Seven non-compositional baselines, including trained PRMs, cluster at 70–71%, while compositional cross-layer signals reach 79–81%."
+    },
+    "pdf": {
+     "value": "/pdf/119f965f4ec0884ed55c00f748b148a2b4223c9f.pdf"
+    },
+    "venueid": {
+     "value": "NeurIPS.cc/2026/Conference"
+    },
+    "authorids": {
+     "value": [
+      "~ShaoWei_Huang2",
+      "~Yuting_Yu1",
+      "~Zefei_Gao1",
+      "~ZiYu_Yang6",
+      "~Mingchi_Sun1",
+      "~Hao_Yang37",
+      "~Yu_Guo2"
+     ]
+    },
+    "authors": {
+     "value": [
+      "ShaoWei Huang",
+      "Yuting Yu",
+      "Zefei Gao",
+      "ZiYu Yang",
+      "Mingchi Sun",
+      "Hao Yang",
+      "Yu Guo"
+     ]
+    }
+   }
+  },
+  {
+   "id": "pKIb8WHPU3",
+   "forum": "pKIb8WHPU3",
+   "number": 1146,
+   "cdate": 1766916759569,
+   "odate": 1774007940523,
+   "invitations": [
+    "aclweb.org/ACL/ARR/2026/January/-/Submission",
+    "aclweb.org/ACL/ARR/2026/January/-/Edit",
+    "aclweb.org/ACL/ARR/2026/January/-/Preprint_Release_Submission",
+    "aclweb.org/ACL/ARR/2026/January/-/Post_Submission",
+    "aclweb.org/ACL/ARR/2026/January/-/Preprint_Post_Submission"
+   ],
+   "content": {
+    "keywords": {
+     "value": [
+      "Claim Verification",
+      "Reinforcement Learning"
+     ]
+    },
+    "venue": {
+     "value": "ACL ARR 2026 January Submission"
+    },
+    "title": {
+     "value": "Veri-R1: Toward Precise and Faithful Claim Verification via Online Reinforcement Learning"
+    },
+    "abstract": {
+     "value": "Claim verification with large language models (LLMs) has recently attracted growing attention, due to their strong reasoning capabilities and transparent verification processes compared to traditional answer-only judgments. However, existing approaches to online claim verification, which requires iterative evidence retrieval and reasoning, still mainly rely on prompt engineering or pre-designed reasoning workflows, without unified training to improve necessary skills. Therefore, we introduce Veri-R1, an online reinforcement learning (RL) framework that enables an LLM to interact with a search engine and to receive reward signals that explicitly shape its planning, retrieval, and reasoning behaviors. The dynamic interaction between models and retrieval systems more accurately reflects real-world verification scenarios and fosters comprehensive verification skills. Empirical results show that Veri-R1 improves joint accuracy by up to 30% and doubles evidence score, often surpassing its larger-scale model counterparts. Ablation studies further reveal the impact of reward components, and the link between output logits and label accuracy. Our results highlight the effectiveness of online RL for precise and faithful claim verification, and provide a foundation for future research."
+    },
+    "pdf": {
+     "value": "/pdf/8b6ba620528e4adcfed06a36b39ee9c5e122bccf.pdf"
+    },
+    "venueid": {
+     "value": "aclweb.org/ACL/ARR/2026/January/Submission"
+    }
+   }
+  }
+ ],
+ "count": 274
+}

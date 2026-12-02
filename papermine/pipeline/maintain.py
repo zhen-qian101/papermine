@@ -1,71 +1,89 @@
 """Knowledge-base maintenance: theme consolidation, vault rebuild, HTML export.
 
-The SQLite index is the source of truth; the Obsidian vault and the HTML graph
-are projections of it. `rebuild_vault` regenerates every note from the DB, so
-after we remap themes (consolidation) the whole vault stays consistent — and
-orphan notes from interrupted runs get pruned.
+The SQLite store is the source of truth; the Obsidian vault and the HTML graph
+are projections of it. :func:`rebuild_vault` regenerates every generated note
+from the DB (user text below a note's end marker is preserved, and only
+papermine-generated files are ever pruned).
+
+Theme consolidation keeps each edge's original label (``edges.raw_theme``) and
+maps labels to canonical themes in a single step. Incremental runs only send
+NEW labels to the LLM, to be placed onto the existing canonical set; ``full``
+re-groups every raw label from scratch.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 from collections import defaultdict
 from pathlib import Path
 from typing import Callable, Optional
 
-from ..store import db, vault
-from ..llm import prompts
 from .. import config
+from ..llm import ollama, prompts
+from ..store import db, vault
 
 
-def _log(msg, cb):
+def _log(msg: str, cb: Optional[Callable[[str], None]]):
     if cb:
         cb(msg)
 
 
-def _slug_of(row) -> str:
-    if row["note_path"]:
-        return Path(row["note_path"]).stem
-    from ..store.vault import _slugify
-    return _slugify(row["title"])
-
-
 def _authors(row) -> list:
     try:
-        return json.loads(row["authors"] or "[]")
-    except Exception:  # noqa: BLE001
+        v = json.loads(row["authors"] or "[]")
+        return v if isinstance(v, list) else []
+    except (TypeError, ValueError):
         return []
+
+
+def _assign_slugs(conn, papers: dict) -> dict[str, str]:
+    """paper id -> unique note slug. Rows sharing a note_path (pre-v0.3 slug
+    collisions) get an id suffix, persisted via set_note_path."""
+    slugs: dict[str, str] = {}
+    used: set[str] = set()
+    for pid in sorted(papers, key=lambda p: (papers[p]["added_at"] or "", p)):
+        row = papers[pid]
+        np = row["note_path"]
+        slug = Path(np).stem if np else vault._slugify(row["title"])
+        if slug in used:
+            slug = f"{slug}-{pid.lower()}"
+            db.set_note_path(conn, pid, f"papers/{slug}.md")
+        elif not np:
+            db.set_note_path(conn, pid, f"papers/{slug}.md")
+        used.add(slug)
+        slugs[pid] = slug
+    return slugs
 
 
 def rebuild_vault(conn, *, log=None) -> dict:
     """Regenerate every paper note + theme hub from the DB. Returns counts."""
     papers = {r["id"]: r for r in db.all_papers(conn)}
+    slugs = _assign_slugs(conn, papers)
     edges = db.builds_on_edges(conn)
     out_by_src = defaultdict(list)
     theme_members: dict[str, set] = defaultdict(set)
     for e in edges:
         out_by_src[e["src"]].append(e)
-        if e["theme"]:
+        if e["theme"] and e["src"] in papers and e["dst"] in papers:
             theme_members[e["theme"]].add(e["src"])
             theme_members[e["theme"]].add(e["dst"])
 
-    valid_slugs = set()
     for pid, row in papers.items():
-        slug = _slug_of(row)
-        valid_slugs.add(slug)
         related, themes = [], []
         for e in out_by_src.get(pid, []):
             dst = papers.get(e["dst"])
             if not dst:
                 continue
-            theme = e["theme"] or "Related"
-            related.append({"slug": _slug_of(dst), "title": dst["title"],
+            theme = e["theme"] or None   # theme-less cross-links: no hub, no tag
+            related.append({"slug": slugs[dst["id"]], "title": dst["title"],
                             "theme": theme, "reason": e["note"] or ""})
-            if theme not in themes:
+            if theme and theme not in themes:
                 themes.append(theme)
         pdf = row["pdf_path"] if row["pdf_path"] and Path(row["pdf_path"]).exists() else None
         vault.write_paper_note(
-            slug=slug, title=row["title"], year=row["year"], authors=_authors(row),
+            slug=slugs[pid], title=row["title"], year=row["year"], authors=_authors(row),
             venue=row["venue"], doi=row["doi"], openalex_id=row["id"],
             cited_by=row["cited_by"] or 0, depth=row["depth"] or 0, pdf_path=pdf,
             contribution=row["contribution"] or "", dataset=row["dataset"] or "",
@@ -73,46 +91,88 @@ def rebuild_vault(conn, *, log=None) -> dict:
             themes=themes, related=related,
         )
 
-    vault.clear_theme_hubs()
-    for theme, members in theme_members.items():
-        for pid in members:
-            row = papers.get(pid)
-            if row:
-                vault.upsert_theme_note(theme, _slug_of(row), row["title"])
-
-    pruned = vault.prune_papers(valid_slugs)
+    hubs: dict[str, tuple[str, set]] = {}   # hub slug -> (label, member ids)
+    for theme in sorted(theme_members):
+        label, members = hubs.setdefault(vault.theme_slug(theme), (theme, set()))
+        members.update(theme_members[theme])
+    for label, members in hubs.values():
+        vault.write_theme_note(label, [(slugs[p], papers[p]["title"]) for p in members])
+    hub_slugs = set(hubs)
+    removed_hubs = vault.clear_theme_hubs(keep=hub_slugs)
+    pruned = vault.prune_papers(set(slugs.values()))
     _log(f"Vault rebuilt: {len(papers)} papers, {len(theme_members)} themes"
-         + (f", {pruned} orphan(s) pruned" if pruned else ""), log)
+         + (f", {pruned} orphan note(s) pruned" if pruned else "")
+         + (f", {removed_hubs} stale hub(s) removed" if removed_hubs else ""), log)
     return {"papers": len(papers), "themes": len(theme_members), "pruned": pruned}
 
 
-def consolidate_themes(*, log=None) -> dict:
-    """Merge synonymous theme labels across the whole base, then rebuild the vault."""
+def _plan_mapping(conn, *, full: bool, log=None) -> Optional[dict[str, str]]:
+    """Ask the LLM for a label mapping (reads only; no write transaction)."""
+    if full:
+        labels = db.theme_labels(conn, raw=True)
+        if len(labels) < 2:
+            return {t: t for t in labels}
+        _log(f"Re-grouping all {len(labels)} raw theme labels...", log)
+        return prompts.canonicalize_themes(labels)
+    canonical = db.theme_labels(conn, consolidated=True)
+    new = [t for t in db.theme_labels(conn, consolidated=False) if t not in canonical]
+    if not new:
+        return {}
+    if not canonical:
+        if len(new) < 2:
+            return {t: t for t in new}
+        _log(f"Consolidating {len(new)} theme labels...", log)
+        return prompts.canonicalize_themes(new)
+    _log(f"Placing {len(new)} new theme label(s) onto {len(canonical)} existing themes...", log)
+    return prompts.assign_themes(new, canonical)
+
+
+def consolidate_themes(*, full: bool = False, use_llm: bool = True, log=None) -> dict:
+    """Map new theme labels onto canonical themes, then rebuild the vault.
+
+    LLM failures are logged and skipped — the vault is ALWAYS rebuilt. With
+    ``use_llm=False`` only the vault is rebuilt. Returns
+    {before, after, remapped} where counts come from the DB.
+    """
     with db.session() as conn:
-        themes = db.all_themes(conn)
-        if len(themes) < 2:
-            rebuild_vault(conn, log=log)
-            return {"before": len(themes), "after": len(themes)}
-        _log(f"Consolidating {len(themes)} themes...", log)
-        mapping = prompts.canonicalize_themes(themes)
-        changed = 0
-        for old, new in mapping.items():
-            if new and new != old:
-                db.remap_theme(conn, old, new)
-                changed += 1
-        after = len(set(mapping.values()))
-        _log(f"  {len(themes)} -> {after} themes ({changed} labels remapped)", log)
+        before = db.count_themes(conn)
+        stats = {"before": before, "after": before, "remapped": 0}
+        if use_llm:
+            try:
+                mapping = _plan_mapping(conn, full=full, log=log)
+                if mapping is not None:
+                    stats["remapped"] = db.apply_theme_mapping(conn, mapping, full=full)
+                    conn.commit()
+            except (ollama.OllamaError, ValueError) as e:
+                conn.rollback()
+                _log(f"Theme consolidation skipped ({e}); rebuilding the vault anyway.", log)
+        stats["after"] = db.count_themes(conn)
+        if use_llm and stats["remapped"]:
+            _log(f"  {before} -> {stats['after']} themes "
+                 f"({stats['remapped']} edge label(s) remapped)", log)
         rebuild_vault(conn, log=log)
-        return {"before": len(themes), "after": after, "remapped": changed}
+    return stats
 
 
 # ----------------------------------------------------------------------------- HTML export
+def json_for_script(obj) -> str:
+    """JSON that is safe to embed inside an HTML <script> element.
+
+    ``<``, ``>``, ``&`` and U+2028/2029 only occur inside JSON strings, so
+    escaping them as \\uXXXX keeps the value identical while making
+    ``</script>`` / ``<!--`` break-outs impossible.
+    """
+    s = json.dumps(obj, ensure_ascii=False)
+    return (s.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+             .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
+
+
 def export_html(out_path: Optional[Path] = None, *, log=None) -> Path:
     """Write a single self-contained interactive graph to HTML (no internet needed).
 
     Nodes = papers (colored by depth, sized by citations), edges = builds-on
-    relations. Click a node to read its summary. Ideal for viewing from a remote
-    server: scp the file, or serve it and port-forward over SSH.
+    relations. Click a node to read its summary. Data is embedded with
+    script-safe JSON and the page carries a hash-based Content-Security-Policy.
     """
     out_path = Path(out_path) if out_path else (config.CFG.storage_root / "graph.html")
     with db.session() as conn:
@@ -135,16 +195,22 @@ def export_html(out_path: Optional[Path] = None, *, log=None) -> Path:
     links = [{"source": e["src"], "target": e["dst"], "theme": e["theme"] or ""}
              for e in edges if e["src"] in ids and e["dst"] in ids]
 
-    data = json.dumps({"nodes": nodes, "links": links}, ensure_ascii=False)
-    html = _HTML_TEMPLATE.replace("__DATA__", data)
+    script = _SCRIPT.replace("__DATA__", json_for_script({"nodes": nodes, "links": links}))
+    digest = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode()
+    csp = (f"default-src 'none'; script-src 'sha256-{digest}'; "
+           "style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'")
+    html = (_HTML_HEAD.replace("__CSP__", csp) + "<script>" + script + "</script></body></html>\n")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html, encoding="utf-8")
     _log(f"Wrote graph: {out_path} ({len(nodes)} nodes, {len(links)} edges)", log)
     return out_path
 
 
-_HTML_TEMPLATE = r"""<!doctype html>
-<html><head><meta charset="utf-8"><title>papermine graph</title>
+_HTML_HEAD = r"""<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>papermine graph</title>
 <style>
   html,body{margin:0;height:100%;background:#14161a;color:#e8e8e8;font:14px/1.5 system-ui,sans-serif;overflow:hidden}
   #c{display:block;cursor:grab}
@@ -163,11 +229,14 @@ _HTML_TEMPLATE = r"""<!doctype html>
 <canvas id="c"></canvas>
 <div id="hint">drag = pan · scroll = zoom · drag node = move · click node = details</div>
 <div id="legend"></div>
-<div id="side"><span class="close" onclick="document.getElementById('side').classList.remove('open')">✕ close</span>
+<div id="side"><span class="close" id="close">✕ close</span>
 <div id="sidebody"></div></div>
-<script>
+"""
+
+_SCRIPT = r"""
 const DATA = __DATA__;
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+document.getElementById('close').addEventListener('click',()=>document.getElementById('side').classList.remove('open'));
 let W,H; function resize(){W=cv.width=innerWidth*devicePixelRatio;H=cv.height=innerHeight*devicePixelRatio;
   cv.style.width=innerWidth+'px';cv.style.height=innerHeight+'px';} resize(); addEventListener('resize',resize);
 const DEPTHC = ['#ff5d6c','#ffb454','#5ad19a','#8ab4ff','#c58af9','#7a828f'];
@@ -176,10 +245,8 @@ const nodes = DATA.nodes, links = DATA.links;
 const byId = {}; nodes.forEach((n,i)=>{n.x=(Math.random()-.5)*800;n.y=(Math.random()-.5)*800;n.vx=0;n.vy=0;n.i=i;byId[n.id]=n;});
 links.forEach(l=>{l.s=byId[l.source];l.t=byId[l.target];});
 const L = links.filter(l=>l.s&&l.t);
-// legend
-const depths=[...new Set(nodes.map(n=>n.depth))].sort();
+const depths=[...new Set(nodes.map(n=>Number(n.depth)||0))].sort((a,b)=>a-b);
 document.getElementById('legend').innerHTML = depths.map(d=>`<span><b style="background:${col(d)}"></b>depth ${d}</span>`).join('&nbsp;&nbsp;');
-// camera
 let cam={x:0,y:0,z:1};
 function sim(){
   for(let a=0;a<nodes.length;a++){const n=nodes[a];
@@ -207,16 +274,15 @@ function hit(e){const w=world(e);let best=null,bd=1e9;nodes.forEach(n=>{let dx=n
 cv.addEventListener('mousedown',e=>{const n=hit(e);if(n){drag=n;}else{pan=true;px=e.clientX;py=e.clientY;cv.style.cursor='grabbing';}});
 addEventListener('mousemove',e=>{if(drag){const w=world(e);drag.x=w.x;drag.y=w.y;drag.vx=drag.vy=0;}
   else if(pan){cam.x+=e.clientX-px;cam.y+=e.clientY-py;px=e.clientX;py=e.clientY;}});
-addEventListener('mouseup',e=>{if(drag&&Math.abs(drag.vx)<.01){}drag=null;pan=false;cv.style.cursor='grab';});
+addEventListener('mouseup',()=>{drag=null;pan=false;cv.style.cursor='grab';});
 cv.addEventListener('click',e=>{const n=hit(e);if(n)show(n);});
 cv.addEventListener('wheel',e=>{e.preventDefault();const f=Math.exp(-e.deltaY*0.001);cam.z=Math.max(.15,Math.min(4,cam.z*f));},{passive:false});
-function esc(s){return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function show(n){document.getElementById('sidebody').innerHTML=
-  `<h2>${esc(n.title)}</h2><div style="color:#7a828f">${n.year||''} · depth ${n.depth} · ${n.cited} citations</div>`+
+  `<h2>${esc(n.title)}</h2><div style="color:#7a828f">${esc(n.year)} · depth ${esc(n.depth)} · ${esc(n.cited)} citations</div>`+
   `<div class="sec">Contribution</div>${esc(n.contribution)||'—'}`+
   `<div class="sec">Dataset</div>${esc(n.dataset)||'—'}`+
   `<div class="sec">Methods</div>${esc(n.methods)||'—'}`;
   document.getElementById('side').classList.add('open');}
 (function loop(){sim();draw();requestAnimationFrame(loop);})();
-</script></body></html>
 """

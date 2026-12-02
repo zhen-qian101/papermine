@@ -1,7 +1,10 @@
-"""papermine — read latest & historical papers from CORE A* CS conferences.
+"""papermine — build a research knowledge base from recent NLP/ML venues.
 
-Core (ingest/search) uses only the Python standard library. Summarization
-optionally uses the `anthropic` SDK and `pypdf`.
+Ingests venue metadata (ACL Anthology, PMLR, NeurIPS/ICLR proceedings,
+OpenReview), screens papers for a topic, summarises full papers with an LLM on
+Ollama Cloud, links citations via OpenAlex / Semantic Scholar, and exports a
+static dashboard. The legacy ``pm add`` flow grows an Obsidian vault from a
+single paper title. Standard library + ``pypdf`` only; no Anthropic API calls.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"

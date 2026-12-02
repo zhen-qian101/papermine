@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "papermine"
+dynamic = ["version"]
+description = "Build a research knowledge base from recent NLP/ML venues: ingest, screen, summarise (Ollama Cloud), link citations, export a dashboard."
+readme = "README.md"
+# tomllib (config loading) needs Python 3.11+.
+requires-python = ">=3.11"
+dependencies = [
+    # PDF text extraction. Floor 6.1: older releases have DoS bugs on crafted PDFs
+    # (papermine parses PDFs from arbitrary open-access URLs).
+    "pypdf>=6.1,<7",
+]
+keywords = ["research", "papers", "nlp", "knowledge-base", "openalex", "obsidian"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Environment :: Console",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+
+[project.optional-dependencies]
+docling = ["docling"]        # better PDF structure (pdf.backend = "auto" | "docling")
+test = ["pytest>=8"]
+
+[project.scripts]
+pm = "papermine.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/zhen-qian101/papermine"
+Repository = "https://github.com/zhen-qian101/papermine"
+
+[tool.setuptools.dynamic]
+version = { attr = "papermine.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["papermine*"]
+
+[tool.setuptools.package-data]
+papermine = ["**/*.json", "**/*.txt", "**/*.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

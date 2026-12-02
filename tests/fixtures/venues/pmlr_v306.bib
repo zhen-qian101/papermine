@@ -1,0 +1,104 @@
+
+
+
+@Proceedings{ICML2026,
+  title =     {Proceedings of the 43rd International Conference on Machine Learning},
+  booktitle = {Proceedings of the 43rd International Conference on Machine Learning},
+  editor =    {Tong Zhang and Miroslav Dudik and Martin Jaggi and Alekh Agarwal and Sharon Li and Dale Schuurmans and Jerry Zhu and Felix Berkenkamp and Hanze Dong and Alberto Bietti},
+  publisher = {PMLR},
+  series =    {Proceedings of Machine Learning Research},
+  volume =    306
+}
+
+
+
+@InProceedings{pmlr-v306-abas26a,
+  title = 	 {{TUR}-{DPO}: Topology- and Uncertainty-Aware Direct Preference Optimization},
+  author =       {Abas, Abdulhady and Daneshfar, Fatemeh and Mirjalili, Seyedali and Oussalah, Mourad},
+  booktitle = 	 {Proceedings of the 43rd International Conference on Machine Learning},
+  pages = 	 {1--21},
+  year = 	 {2026},
+  editor = 	 {Zhang, Tong and Dudik, Miroslav and Jaggi, Martin and Agarwal, Alekh and Li, Sharon and Schuurmans, Dale and Zhu, Jerry and Berkenkamp, Felix and Dong, Hanze and Bietti, Alberto},
+  volume = 	 {306},
+  series = 	 {Proceedings of Machine Learning Research},
+  month = 	 {06--11 Jul},
+  publisher =    {PMLR},
+  pdf = 	 {https://raw.githubusercontent.com/mlresearch/v306/main/assets/abas26a/abas26a.pdf},
+  url = 	 {https://proceedings.mlr.press/v306/abas26a.html},
+  abstract = 	 {Aligning large language models (LLMs) with human preferences is commonly done via reinforcement learning from human feedback (RLHF) with Proximal Policy Optimization (PPO) or, more simply, via Direct Preference Optimization (DPO). While DPO is stable and RL-free, it treats preferences as flat winner vs. loser signals and is sensitive to noisy or brittle preferences arising from fragile chains of thought. We propose TUR-DPO, a topology- and uncertainty-aware variant of DPO that rewards how answers are derived, not only what they say, by eliciting lightweight reasoning topologies and combining semantic faithfulness, utility, and topology quality into a calibrated uncertainty signal. A small learnable reward is factorized over these signals and incorporated into an uncertainty-weighted DPO objective that remains RL-free and relies only on a fixed or moving reference policy. Empirically, across open 7–8B models and benchmarks spanning mathematical reasoning, factual question answering, summarization, and helpful/harmless dialogue, TUR-DPO improves judge win-rates, faithfulness, and calibration relative to DPO while preserving training simplicity and avoiding online rollouts. We further observe consistent gains in multimodal and long-context settings, and show that TUR-DPO matches or exceeds PPO on reasoning-centric tasks while maintaining operational simplicity.}
+}
+
+
+
+@InProceedings{pmlr-v306-abbadi26a,
+  title = 	 {What Preferences Can—and Cannot—Predict in Multi-Agent Online Learning},
+  author =       {Abbadi, Omar and Laraki, Rida and Mertikopoulos, Panayotis},
+  booktitle = 	 {Proceedings of the 43rd International Conference on Machine Learning},
+  pages = 	 {22--68},
+  year = 	 {2026},
+  editor = 	 {Zhang, Tong and Dudik, Miroslav and Jaggi, Martin and Agarwal, Alekh and Li, Sharon and Schuurmans, Dale and Zhu, Jerry and Berkenkamp, Felix and Dong, Hanze and Bietti, Alberto},
+  volume = 	 {306},
+  series = 	 {Proceedings of Machine Learning Research},
+  month = 	 {06--11 Jul},
+  publisher =    {PMLR},
+  pdf = 	 {https://raw.githubusercontent.com/mlresearch/v306/main/assets/abbadi26a/abbadi26a.pdf},
+  url = 	 {https://proceedings.mlr.press/v306/abbadi26a.html},
+  abstract = 	 {We examine the interplay between ordinal, preference-based solution concepts in games and the long-run behavior of game dynamics, asking in particular to what extent the combinatorial data of a game—its <em>preference graph</em>—determine the outcomes of no-regret learning dynamics—such as <em>follow-the-regularized-leader</em> (FTRL). In one direction, we show that the skeleton of every <em>dynamically stable</em> set (i.e. the set of pure profiles it contains) must also be <em>preferentially stable</em>, that is, it must be closed under profitable deviations. We then ask the converse question: <em>when do preferences determine the long-run behavior of the players’ learning dynamics?</em> We begin by showing that preferences characterize asymptotic stability in the case of <em>subgames</em>—i.e. subsets of pure profiles obtained by restricting players’ action sets. Beyond this case however, the equivalence between dynamic and preferential stability collapses: concretely, we construct a three-player game with a preferentially stable set whose span is dynamically <em>unstable</em>, showing in this way that preferences <em>do not suffice</em> as a criterion of dynamic stability. We then bridge this gap via the notion of <em>resilience under aggregate deviations</em>, an easy-to-check payoff-based condition that guarantees asymptotic stability of arbitrary spans of pure strategies.}
+}
+
+
+
+@InProceedings{pmlr-v306-achara26a,
+  title = 	 {Multi-Way Representation Alignment},
+  author =       {Achara, Akshit and Gaintseva, Tatiana and Mahaut, Mat\'{e}o and Chakraborty, Pritish and Johansson, Viktor Stenby and Barsbey, Melih and Rodol\`{a}, Emanuele and Crisostomi, Donato},
+  booktitle = 	 {Proceedings of the 43rd International Conference on Machine Learning},
+  pages = 	 {310--331},
+  year = 	 {2026},
+  editor = 	 {Zhang, Tong and Dudik, Miroslav and Jaggi, Martin and Agarwal, Alekh and Li, Sharon and Schuurmans, Dale and Zhu, Jerry and Berkenkamp, Felix and Dong, Hanze and Bietti, Alberto},
+  volume = 	 {306},
+  series = 	 {Proceedings of Machine Learning Research},
+  month = 	 {06--11 Jul},
+  publisher =    {PMLR},
+  pdf = 	 {https://raw.githubusercontent.com/mlresearch/v306/main/assets/achara26a/achara26a.pdf},
+  url = 	 {https://proceedings.mlr.press/v306/achara26a.html},
+  abstract = 	 {The Platonic Representation Hypothesis suggests that independently trained neural networks converge to increasingly similar latent spaces. However, current strategies for mapping these representations are inherently pairwise, scaling quadratically with the number of models and failing to yield a consistent global reference. In this paper, we study the alignment of $M \ge 3$ models. We first adapt Generalized Procrustes Analysis (GPA) to construct a shared orthogonal universe that preserves the internal geometry essential for tasks like model stitching. We then show that strict isometric alignment is suboptimal for retrieval, where agreement-maximizing methods like Canonical Correlation Analysis (CCA) typically prevail. To bridge this gap, we finally propose Geometry-Corrected Procrustes Alignment (GCPA), which establishes a robust GPA-based universe followed by a post-hoc correction for directional mismatch. Extensive experiments demonstrate that GCPA consistently improves any-to-any retrieval while retaining a practical shared reference space.}
+}
+
+
+
+@InProceedings{pmlr-v306-guo26ag,
+  title = 	 {{O}mni{AID}: Decoupling Semantics and Artifacts for Universal {AI}-Generated Image Detection in the Wild},
+  author =       {Guo, Yuncheng and Ye, Junyan and Zhang, Chenjue and Kang, Hengrui and Fu, Haohuan and He, Conghui and Li, Weijia},
+  booktitle = 	 {Proceedings of the 43rd International Conference on Machine Learning},
+  pages = 	 {38614--38641},
+  year = 	 {2026},
+  editor = 	 {Zhang, Tong and Dudik, Miroslav and Jaggi, Martin and Agarwal, Alekh and Li, Sharon and Schuurmans, Dale and Zhu, Jerry and Berkenkamp, Felix and Dong, Hanze and Bietti, Alberto},
+  volume = 	 {306},
+  series = 	 {Proceedings of Machine Learning Research},
+  month = 	 {06--11 Jul},
+  publisher =    {PMLR},
+  pdf = 	 {https://raw.githubusercontent.com/mlresearch/v306/main/assets/guo26ag/guo26ag.pdf},
+  url = 	 {https://proceedings.mlr.press/v306/guo26ag.html},
+  abstract = 	 {A truly universal AI-Generated Image (AIGI) detector must simultaneously generalize across diverse generative models and varied semantic content. Current methods learn a single, entangled forgery representation, conflating content-dependent flaws with content-agnostic artifacts, and are further constrained by outdated benchmarks. We propose OmniAID, a novel framework centered on a decoupled Mixture-of-Experts (MoE) architecture that separates: (1) semantic flaws across distinct content domains via Routable Specialized Semantic Experts, and (2) content-agnostic universal artifacts from content-dependent flaws via a Fixed Universal Artifact Expert. A two-stage training strategy first specializes experts independently with domain-specific hard-sampling, then trains a lightweight gating network for effective input routing. By explicitly decoupling "what is generated” (content-specific flaws) from "how it is generated” (universal artifacts), OmniAID achieves robust generalization. We also introduce Mirage, a large-scale, contemporary dataset comprising a modern training set and a challenging test set. Extensive experiments demonstrate that OmniAID surpasses existing detectors, establishing a new standard for AIGI detection against modern, in-the-wild threats.}
+}
+
+
+
+@InProceedings{pmlr-v306-babbar26a,
+  title = 	 {Falling Trees: A Model Class for Interpretable Risk Prioritization},
+  author =       {Babbar, Varun and Boner, Zachery and Seltzer, Margo and Rudin, Cynthia},
+  booktitle = 	 {Proceedings of the 43rd International Conference on Machine Learning},
+  pages = 	 {4708--4739},
+  year = 	 {2026},
+  editor = 	 {Zhang, Tong and Dudik, Miroslav and Jaggi, Martin and Agarwal, Alekh and Li, Sharon and Schuurmans, Dale and Zhu, Jerry and Berkenkamp, Felix and Dong, Hanze and Bietti, Alberto},
+  volume = 	 {306},
+  series = 	 {Proceedings of Machine Learning Research},
+  month = 	 {06--11 Jul},
+  publisher =    {PMLR},
+  pdf = 	 {https://raw.githubusercontent.com/mlresearch/v306/main/assets/babbar26a/babbar26a.pdf},
+  url = 	 {https://proceedings.mlr.press/v306/babbar26a.html},
+  abstract = 	 {Many real-world decisions require prioritizing high-risk cases, such as clinicians prioritizing high-risk patients before lower-risk ones. Falling rule lists (FRLs), which are ordered if–then rules with monotonically decreasing risks, provide an interpretable framework for such tasks; however, their single-path structure yields a highly restricted model class. We introduce falling trees, a new family of interpretable models that enforces the same monotonic risk constraint while permitting tree-structured branching. We present GraviTree, a novel dynamic-programming-with-bounds algorithm for learning the Rashomon set of falling trees under depth and branching constraints. Our formulation can interpolate between rule lists and full decision trees, enabling user-desired model expressivity. In a new clinical dataset and in many public classification benchmarks, falling trees match or outperform FRLs and other interpretable baselines, often producing more sparse decisions for high-risk instances. Our results show that falling trees strike a practical balance between interpretability, expressiveness, and risk prioritization for high-stakes settings.}
+}
+
+
+
