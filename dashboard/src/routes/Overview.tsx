@@ -185,7 +185,7 @@ function NewestDatasets({ kb }: { kb: KB }) {
         const p = first as Paper;
         const used = datasetPaperIds(d).length;
         return (
-          <li key={d.name} className="rounded-lg border border-line bg-surface px-4 py-3">
+          <li key={d.name} className="min-w-0 rounded-lg border border-line bg-surface px-4 py-3">
             <div className="flex items-baseline justify-between gap-2">
               <Link to={datasetHref(d.name)} className="truncate text-[0.9375rem] font-semibold text-ink hover:text-accent">{d.name}</Link>
               <span className="tnum shrink-0 text-xs text-ink-3">{fmtDate(p.pub_date, String(p.year || ""))}</span>
