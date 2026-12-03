@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 import { normalizeTeamDomain, verifyAccess } from "./access.ts";
-import { handle } from "./index.ts";
+import { handle } from "./router.ts";
 import { pdfKeyFromPath, rangeBounds } from "./pdf.ts";
 import { safeReturnPath } from "./session.ts";
 

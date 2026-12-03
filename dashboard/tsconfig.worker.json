@@ -19,7 +19,8 @@
     "erasableSyntaxOnly": true
   },
   "include": [
-    "worker"
+    "worker",
+    "shared"
   ],
   "exclude": [
     "worker/**/*.test.ts"

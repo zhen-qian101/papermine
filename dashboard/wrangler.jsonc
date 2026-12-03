@@ -4,25 +4,37 @@
   // Must be <= the newest date the pinned wrangler's bundled workerd supports
   // (wrangler 4.165.0 -> 2026-11-25), or `wrangler dev` refuses to start.
   "compatibility_date": "2026-11-18",
-  // The Worker only runs for /pdf/* (run_worker_first); everything else is the
-  // static SPA served straight from ./dist without invoking it.
+  // The Worker only runs for the run_worker_first paths below; everything else is
+  // the static SPA served straight from ./dist without invoking it.
   "main": "worker/index.ts",
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/pdf", "/pdf/*"]
+    // /pdf/*: private PDFs. /api/*: live-search browser API (/api/live/*, behind
+    // Access). /live-runner/*: live-search runner API (Bearer RUNNER_TOKEN).
+    "run_worker_first": ["/pdf", "/pdf/*", "/api/*", "/live-runner/*"]
   },
   // Private bucket (no r2.dev URL, no custom domain): PDFs are reachable only
   // through the Worker, which requires a valid Cloudflare Access JWT.
   "r2_buckets": [{ "binding": "PDFS", "bucket_name": "papermine-pdfs" }],
+  // Live search: one SQLite-backed Durable Object (idFromName("hub")) is the
+  // mailbox between the browser and the local runner (docs/live-search.md).
+  // SQLite-backed Durable Objects are available on the Workers Free plan.
+  "durable_objects": {
+    "bindings": [{ "name": "LIVE_HUB", "class_name": "LiveHub" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveHub"] }],
   "vars": {
     // Zero Trust team domain and the AUD tag of the "papermine PDFs" Access
-    // application (self-hosted, destinations <host>/pdf and <host>/pdf/*; allow
-    // policy "papermine owner"). Neither is secret: both appear in every Access
-    // login redirect. Empty = /pdf/* answers 503 (fails closed).
+    // application (self-hosted, destinations <host>/pdf, <host>/pdf/*,
+    // <host>/api/live and <host>/api/live/*; allow policy "papermine owner").
+    // Neither is secret: both appear in every Access login redirect.
+    // Empty = /pdf/* and /api/live/* answer 503 (fail closed).
     "ACCESS_TEAM_DOMAIN": "https://theoddssinging.cloudflareaccess.com",
     "ACCESS_AUD": "0501ca23e390bd13b18c85685e97c6140709711e52f851dac51e7ee980cad3f5"
+    // Not here on purpose: the RUNNER_TOKEN secret (`npx wrangler secret put
+    // RUNNER_TOKEN`) and the local-only LIVE_DEV_EMAIL (.dev.vars). See README.md.
   },
   "workers_dev": true,
   // Required (may be empty) for `wrangler preview` / Workers Previews.
