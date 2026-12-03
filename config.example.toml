@@ -15,7 +15,8 @@ host = "https://ollama.com"
 # Legacy default model for `pm add` lineage/theme calls.     env: OLLAMA_MODEL
 model = "gemma4:31b"
 # Thinking: true | false | "high" | "medium" | "low".        env: OLLAMA_THINK
-# Thinking shares num_predict; a truncated reply is retried once with "low".
+# Thinking shares num_predict; a truncated reply is retried once at the SAME
+# think level with num_predict = max(2 x num_predict, 65536).
 think = "high"
 num_ctx = 65536         # context window                     env: OLLAMA_NUM_CTX
 num_predict = 16000     # thinking + answer budget            env: OLLAMA_NUM_PREDICT
@@ -28,7 +29,7 @@ max_concurrency = 1     #                                     env: OLLAMA_MAX_CO
 # v0.3 pipeline models (Ollama Cloud).
 summarize = "glm-5.3-flash"   # full-paper + `pm add` summaries   env: PM_MODEL_SUMMARIZE
 screen = "glm-5.3-flash"      # batch relevance pre-screen        env: PM_MODEL_SCREEN
-# Thinking effort for the two models above: max | xhigh | high | medium | low.
+# Thinking effort for the two models above: max | high.
 # "max" reasons deepest. On a truncated reply papermine retries with a larger
 # output budget — it never lowers the thinking level.     env: PM_MODEL_THINK
 think = "max"
@@ -68,3 +69,33 @@ backend = "auto"        # auto | docling | pypdf              env: PM_PDF_BACKEN
 max_depth = 1           # override per run with `pm add --depth N`   env: PM_MAX_DEPTH
 fan_out = [6, 4, 3, 2]  #                                     env: PM_FAN_OUT ("6,4,3,2")
 max_papers = 40         #                                     env: PM_MAX_PAPERS
+
+[live]
+# Live topic search (`pm live search`, `pm live serve`; docs/live-search.md).
+# glm decides relevance by reading every paper; keyword ranking only orders the
+# reading queue.
+# Worker origin the runner polls (no trailing slash), e.g.
+# "https://<worker>.<account>.workers.dev" or your custom domain. env: PM_LIVE_HUB
+# The runner keeps its command cursor, the hub's id and the hub's searches under this
+# exact string: another spelling (an upper-case host, say) counts as another hub.
+hub_url = ""
+# Bearer token for /live-runner/* (the Worker's RUNNER_TOKEN secret). SECRET:
+# put it only in config.local.toml (gitignored) or the env var.  env: PM_LIVE_TOKEN
+runner_token = ""
+# glm thinking for spec drafts and scoring: "max" | "high" only. On a truncated
+# reply papermine raises the output budget or splits the batch; it never lowers
+# the thinking level.                                            env: PM_LIVE_THINK
+think = "max"
+batch_size = 60          # papers per abstract batch               env: PM_LIVE_BATCH_SIZE
+title_batch_size = 120   # papers per title-only batch             env: PM_LIVE_TITLE_BATCH_SIZE
+abstract_chars = 700     # abstract excerpt per paper in a prompt  env: PM_LIVE_ABSTRACT_CHARS
+# Share of each batch taken from the head of the read order; the rest is drawn
+# at random from the unread pool (glm grows stricter on batches of only likely
+# candidates).                                                   env: PM_LIVE_HEAD_FRACTION
+head_fraction = 0.5
+# Every N-th abstract batch is fully random: an unbiased estimate of how many
+# relevant papers the unread tail still holds (0 = never).       env: PM_LIVE_RANDOM_EVERY
+random_every = 10
+quick_batches = 12       # batches a quick search reads (~720-780 papers)  env: PM_LIVE_QUICK_BATCHES
+poll_ms_min = 1000       # runner poll interval clamp (ms)         env: PM_LIVE_POLL_MS_MIN
+poll_ms_max = 30000      #                                         env: PM_LIVE_POLL_MS_MAX

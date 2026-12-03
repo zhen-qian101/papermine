@@ -133,6 +133,101 @@ dashboard is a Vite + React single-page app hosted on Cloudflare Workers Static 
 it on every push to `main` that changes `dashboard/`. See
 [dashboard/README.md](dashboard/README.md) for development and deploy details.
 
+## Live search
+
+The dashboard's **Live search** page (`/live`) screens the corpus for any topic typed in
+plain words. glm writes a topic spec from the query, then reads the papers in batches
+and scores each one 0-3 with a reason; results stream into the page. Keyword (BM25)
+matches appear at once but only order the reading queue: a paper glm has not read is
+shown as unread, never as irrelevant. Design and API:
+[docs/live-search.md](docs/live-search.md).
+
+| Mode | What glm reads | Time |
+|---|---|---|
+| **Quick search** (default) | the spec is accepted automatically; glm reads the first `[live].quick_batches` batches (~780 papers, likeliest first) | ~8–15 min |
+| **Full screening** | you review and edit the spec first; glm reads every paper (titles only where there is no abstract) | ~1.5 h (narrow topic, measured) to ~5 h (broad, estimated) |
+
+A finished quick search can **continue to the full screening** without reading any paper
+twice. Ticked papers can get an 8-aspect **digest** from their PDF (`pm digest` locally).
+
+The work runs on your machine, not on Cloudflare: `./pm live serve` connects the local
+corpus and glm (one request at a time, as everywhere in papermine) to the dashboard's
+hub. It only makes outbound requests (it polls; no open port, no tunnel), keeps its state
+in the local database, and resumes unfinished searches after a restart. `./pm live search
+"<query>"` runs a search in the terminal without the hub; `./pm live status` lists them.
+
+```bash
+./pm live serve                    # [live] hub_url + runner_token from config.local.toml
+./pm live serve --once             # one poll/handle/flush cycle, no glm (smoke test)
+./pm live serve --dry-llm          # fake glm, for testing the page (scores are meaningless)
+```
+
+Ctrl-C or SIGTERM lets the glm call in flight finish (up to 180 s from the signal), sends
+the remaining events and exits. A hub request already in flight makes no further attempt,
+and each request after the signal gets one attempt of at most 10 s, so a hung hub holds
+up the stop for about 40 s at most. A second signal exits within about 2.5 s, even when a
+hub request hangs (the interrupted batch is read again next time; unsent events stay in
+the local database).
+
+One runner database can serve several hubs, for example the deployed dashboard and a local
+`wrangler dev`. Each search remembers the hub it came from. When a hub's storage is reset
+(a wiped `wrangler dev` state), the runner notices it (the hub's `hub_id` changes), stops
+only that hub's unfinished searches and then receives every command of the reset hub.
+
+**One-time setup** (by the Cloudflare account owner):
+
+1. Set `[live] hub_url` in `config.local.toml` to the dashboard's origin, e.g.
+   `https://papermine-dashboard.<subdomain>.workers.dev`.
+2. Make a runner token and give the Worker the same value, in one step and without the
+   token appearing on screen:
+
+   ```bash
+   ./pm live token --show | (cd dashboard && npx wrangler secret put RUNNER_TOKEN)
+   ```
+
+   `pm live token` writes `[live] runner_token` to `config.local.toml`; on its own it prints
+   only the last 4 characters, and `--show` sends the full value down the pipe.
+   For local development, `./pm live token --dev-vars` also writes `dashboard/.dev.vars`.
+3. In Cloudflare Zero Trust, add `/api/live` and `/api/live/*` to the dashboard's Access
+   application (same policy as `/pdf`). Do **not** add `/live-runner/*`: the runner signs
+   in with its token.
+4. Merge to `main` (or `cd dashboard && npm run deploy`). See
+   [dashboard/README.md](dashboard/README.md#live-search-worker--durable-object).
+
+**Keeping the runner running** as a systemd user service,
+`~/.config/systemd/user/papermine-live.service`:
+
+```ini
+[Unit]
+Description=papermine live search runner
+Wants=network-online.target
+After=network-online.target
+# RequiresMountsFor=/mnt/data     # if the storage root is on a separate disk
+
+[Service]
+WorkingDirectory=/path/to/papermine
+ExecStart=/usr/bin/python3 /path/to/papermine/pm live serve
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=60
+# the runner waits up to 180 s for the glm call in flight, then sends the last events
+# (one attempt of at most 10 s per request), before it exits
+TimeoutStopSec=240
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload && systemctl --user enable --now papermine-live
+journalctl --user -u papermine-live -f     # its log
+loginctl enable-linger "$USER"             # keep it running when you are logged out
+```
+
+Use the Python that runs `./pm` for you. A rejected token stops the runner with a clear
+message (fix it and the service restarts it); network outages do not: events wait in
+the local database until the hub is reachable again.
+
 ## Where data lives
 
 Everything papermine downloads or generates lives under the storage root
@@ -197,6 +292,8 @@ variable named in [config.example.toml](config.example.toml).
 | `[storage].root` | `$XDG_DATA_HOME/papermine` | |
 | `[openalex].api_key` | (empty) | optional; raises the daily OpenAlex budget |
 | `[pdf].backend` | `auto` | `docling` if installed, else `pypdf` |
+| `[live].hub_url` / `runner_token` | (empty) | live search hub origin and its secret token (`pm live token`) |
+| `[live].think` | `max` | `max` or `high` only |
 
 ## Adding a topic
 

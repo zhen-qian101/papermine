@@ -5,13 +5,15 @@ on scientific claim verification, how relevant each one is, what it builds on, w
 datasets and methods it uses, and what changed since your last visit.
 
 It is a Vite + React single-page app. Everything it shows comes from the JSON snapshot in
-`public/data/`; apart from the same-origin sign-in check (`/pdf/whoami`) the browser makes
-no other network requests. It is hosted on Cloudflare
-Workers Static Assets. A small Worker ([worker/](worker/)) runs only for `/pdf/*`: it
-serves PDFs from the private R2 bucket `papermine-pdfs` to visitors with a valid
-Cloudflare Access token, plus `/pdf/login` (sign in, then back to a same-origin path) and
-`/pdf/whoami` (the signed-in e-mail, used for the sign-in status). See "Private PDFs" in
-the [top-level README](../README.md#private-pdfs).
+`public/data/`; apart from the same-origin sign-in check (`/pdf/whoami`) and the Live
+search page (`/api/live/*`) the browser makes no other network requests. It is hosted on
+Cloudflare Workers Static Assets. A small Worker ([worker/](worker/)) runs only for
+`/pdf/*`, `/api/*` and `/live-runner/*`. For `/pdf/*` it serves PDFs from the private R2
+bucket `papermine-pdfs` to visitors with a valid Cloudflare Access token, plus
+`/pdf/login` (sign in, then back to a same-origin path) and `/pdf/whoami` (the signed-in
+e-mail, used for the sign-in status). See "Private PDFs" in the
+[top-level README](../README.md#private-pdfs). The other two paths are the live topic
+search, see [Live search](#live-search-worker--durable-object) below.
 
 ## Requirements
 
@@ -84,13 +86,190 @@ Without the token the workflow still builds and then skips the deploy with a not
 
 **Manual:** `npx wrangler login` once, then `npm run deploy`. The site appears at
 `https://papermine-dashboard.<your-subdomain>.workers.dev`. Settings are in
-`wrangler.jsonc` (worker name, SPA fallback, R2 binding, Access team domain and AUD tag);
+`wrangler.jsonc` (worker name, SPA fallback, R2 binding, the `LIVE_HUB` Durable Object
+and its migration, Access team domain and AUD tag);
 response headers for the static files (cache rules, CSP) are in `public/_headers`.
 `npm test` runs the Worker tests (Node's test runner); `npm run types` regenerates the
 Worker's binding types from `wrangler.jsonc`.
 
 `.github/workflows/ci.yml` runs the Python tests and the dashboard lint, typecheck and
 build on every push and pull request.
+
+## Live search (Worker + Durable Object)
+
+The Live search page (`/live`) talks to the local runner (`pm live serve`) through one
+SQLite-backed Durable Object, `LiveHub` (a single instance, `idFromName("hub")`). The
+runner only makes outbound requests (it polls): no tunnel, no open port. The design and
+the API contract are in [docs/live-search.md](../docs/live-search.md); the shared JSON
+types are in [shared/live.ts](shared/live.ts).
+
+```
+browser (/live)  ──▶ /api/live/*     Cloudflare Access JWT    ─┐
+                                                               ├─▶ Worker ──RPC──▶ LiveHub (SQLite)
+pm live serve    ──▶ /live-runner/*  Bearer RUNNER_TOKEN      ─┘
+```
+
+### Routes
+
+| Method + path | Caller | What it does |
+|---|---|---|
+| `GET /api/live/state` | browser | runner status, the 50 newest searches, digest queue counts, today's request `budget` |
+| `POST /api/live/searches` | browser | `{query (3..500 chars), mode: "quick" \| "full"}` → `201 {id}`; 409 when all 50 kept searches are unfinished |
+| `GET /api/live/searches/:id` | browser | snapshot, the first page of results (score ≥ 1, best first, ≤ 5,000), keyword matches, `last_seq`, `results_total`, `results_next` |
+| `GET /api/live/searches/:id/results?after=<results_next>` | browser | the next page of results (`limit` 1..5,000 optional) |
+| `GET /api/live/searches/:id/events?after=<seq>` | browser | the search's events after `seq`, ≤ 500 per call |
+| `PATCH /api/live/searches/:id/spec` | browser | edit the topic spec (only while the search is in `review`) |
+| `POST /api/live/searches/:id/start` | browser | `review` → `queued` (optionally with the final spec) |
+| `POST /api/live/searches/:id/control` | browser | `pause`, `resume` (from paused, stopped or failed), `stop`, `continue_full` |
+| `DELETE /api/live/searches/:id` | browser | delete it (the runner also stops it) |
+| `POST /api/live/digests` | browser | queue 1..50 papers for an 8-aspect digest |
+| `GET /api/live/digests?ids=a,b` / `GET /api/live/digests/:paper_id` | browser | digest status / the digest |
+| `POST /live-runner/poll` | runner | `{runner_id, version, busy, after_cmd, hub_id?}` → commands after `after_cmd` (≤ 100), the next `poll_ms`, `max_cmd_id` (highest id ever issued) and `hub_id` (this hub's storage id) |
+| `POST /live-runner/events` | runner | `{runner_id, events}`, ≤ 200 events per call (status, results, progress, ...); events at or below the runner's last stored `rseq` are skipped as `duplicates`; `ignored_ids` lists the searches the hub does not have |
+| `PUT /live-runner/digests/:paper_id` | runner | store a finished digest |
+| any other `/api/*` | | JSON 404 |
+
+Every answer is JSON with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`;
+errors are `{"error": "..."}`. Paper ids contain `:` and `/`
+(`colm:2026/0073cc...`): percent-encode them in paths.
+
+The page sends `X-Live-Visible: 1` (visible tab) or `0` (hidden) on `/api/live` calls;
+the header's `/state` polls on other pages always send `0`, also while a search runs.
+Only visible reads and any POST/PATCH/DELETE keep the runner polling fast; a call without
+the header counts as visible. Runner-side guarantees:
+
+- The hub makes a random `hub_id` once per storage and sends it with every poll answer.
+  When it changes, or a runner's cursor is above `max_cmd_id` (command ids never restart
+  within a hub), the hub's storage was reset: the runner stops the unfinished searches it
+  had from this hub (not those of another hub sharing its database), starts its cursor
+  again from 0 and gets every command of the reset hub.
+- `after_cmd` acknowledges commands only when the poll carries this hub's `hub_id`. A
+  command any runner has acknowledged is never delivered again, so a runner with a fresh
+  local database does not replay old searches or digests. It is not sent the searches
+  created before either: stop or delete those on the page.
+- Each event carries the runner's outbox sequence number (`rseq`), so a chunk resent after
+  a lost answer is stored once. The runner stops its copy of a search the hub answers in
+  `ignored_ids` (deleted there).
+- Status events carry the runner's own `started` / `finished`, so an outbox backlog
+  delivered at once does not change a search's times.
+
+Details: [docs/live-search.md §4.2 and §6](../docs/live-search.md).
+
+### Auth model
+
+- **`/api/live/*`** (browser): the same Cloudflare Access JWT check as `/pdf/*`, failing
+  closed: 503 when Access is not configured, 403 without a valid token. POST, PATCH and
+  DELETE also need `Content-Type: application/json` and a same-origin `Origin` header (or
+  `Sec-Fetch-Site: same-origin`), else 403, so another site cannot make your browser
+  change searches. Bodies are limited to 64 KB.
+- **`/live-runner/*`** (runner): `Authorization: Bearer <RUNNER_TOKEN>`, compared in
+  constant time. 503 while the secret is not set, 401 when the token is missing or wrong.
+  These paths are not under Access (the runner has no browser session). Bodies must be
+  `application/json` (else 415) and at most 1 MB.
+- **Local dev only:** when `LIVE_DEV_EMAIL` is set (in `.dev.vars`, never in
+  `wrangler.jsonc`) *and* the request is addressed to `localhost` or `127.0.0.1`,
+  `/api/live/*` accepts it without Access. Any other hostname, including the deployed
+  site, still needs Access; the runner routes always need the token.
+
+The hub validates every input (ids, enums, lengths, event types). It keeps at most 50
+searches: past that the oldest finished one (done, stopped, failed) is dropped with its
+results and events, and the runner gets a `search.delete` command; queued, running,
+paused and in-review searches are never dropped (with none finished, a new search gets a
+409). It also keeps the newest 5,000 events per search (the snapshot and the results are
+kept in full; the browser reads results in pages of at most 5,000, see
+[docs/live-search.md §4.1](../docs/live-search.md)).
+
+### Local development
+
+1. Create `dashboard/.dev.vars` (gitignored, as is `.dev.vars.*`):
+
+   ```
+   RUNNER_TOKEN=<the [live] runner_token value from config.local.toml>
+   LIVE_DEV_EMAIL=dev@localhost
+   ```
+
+   `pm live token --dev-vars` can write this file for you.
+2. `npm run cf:dev`: builds the SPA and runs `wrangler dev` with a local Durable Object
+   at http://localhost:8787 (open http://localhost:8787/live). The hub's SQLite state is
+   kept in `.wrangler/state/`; delete that folder to start empty. A runner that was
+   already pointed at it then sees a new `hub_id`, logs `hub state looks reset (its
+   hub_id changed): resetting the command cursor`, stops the searches it had from this
+   hub and starts again from command 1; searches from another hub in the same runner
+   database are not touched.
+3. Point the runner at it: `pm live serve --hub http://127.0.0.1:8787`.
+
+A quick check with curl, with the token from `.dev.vars` in `$RUNNER_TOKEN`:
+
+```sh
+curl -s -X POST http://127.0.0.1:8787/api/live/searches -H 'Content-Type: application/json' \
+  -H 'Origin: http://127.0.0.1:8787' -d '{"query":"claim verification over tables","mode":"quick"}'
+curl -s -X POST http://127.0.0.1:8787/live-runner/poll -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $RUNNER_TOKEN" -d '{"runner_id":"dev","version":"0","busy":false,"after_cmd":0}'
+```
+
+`npm test` covers the routes, the auth rules and the hub logic without workerd (the hub
+runs on `node:sqlite` in the tests).
+
+### Deploying live search (once, by the account owner)
+
+The automatic deploy neither sets secrets nor changes Access, so do these first:
+
+1. **Runner token.** Store the same value as `[live] runner_token` in
+   `config.local.toml` (`pm live token` makes a new one) as a Worker secret:
+
+   ```sh
+   cd dashboard
+   npx wrangler secret put RUNNER_TOKEN
+   ```
+
+   Until it is set, `/live-runner/*` answers 503 and the runner cannot connect.
+2. **Access paths.** Zero Trust → Access → Applications → *papermine PDFs* → add two
+   destinations on the dashboard hostname: `/api/live` and `/api/live/*` (same "papermine
+   owner" policy). Do not add `/live-runner`: the runner signs in with its token. Without
+   these paths no Access token reaches the Worker and every live request gets 403.
+3. **Deploy:** `npm run deploy`, or push to `main`. The first deploy applies the Durable
+   Object migration `v1`, which creates the `LiveHub` SQLite class; the *Edit Cloudflare
+   Workers* API token the workflow uses covers it.
+4. **Check:** sign in, open `/live`, start `pm live serve`; the runner shows as online
+   within one poll.
+
+To rotate the token: `pm live token`, `npx wrangler secret put RUNNER_TOKEN` with the new
+value, then restart `pm live serve`.
+
+### Free-plan budget
+
+SQLite-backed Durable Objects are available on the Workers Free plan (the older
+key-value backed ones are not). The free daily limits (Cloudflare docs, December 2026;
+they reset at 00:00 UTC, and past them calls fail until the reset):
+
+| Resource | Free limit | Live search use |
+|---|---|---|
+| Worker requests | 100,000/day | one per API call (static files are not counted) |
+| Durable Object requests | 100,000/day | one per API call |
+| DO duration | 13,000 GB-s/day | billed only while a call runs (128 MB = 0.128 GB-s per busy second): the hub keeps no timers or sockets, so it hibernates between calls |
+| DO rows read | 5,000,000/day | indexed lookups; opening a search reads all of its result rows once |
+| DO rows written | 100,000/day | see below |
+| DO SQL storage | 5 GB in total | ≤ 50 searches, ≤ 5,000 events each; a full screening is about 10 MB |
+
+- **Requests.** The runner polls every 15 s when nobody is watching (about 5.8k/day) and
+  every 1.5 s while a *visible* `/live` page asked something in the last 2 minutes, or
+  commands are waiting (about 2.4k/hour). The page polls a running search every 3 s while
+  visible (a batch takes 15-90 s) and says whether the tab is visible on every call, so a
+  Live tab left open in the background no longer keeps the runner fast (that used to be
+  about 58k runner requests a day); the header on other pages never does. A day with a
+  few hours of watching stays around 20-40k.
+- **Budget guard.** The hub counts every request it handles per UTC day (in memory,
+  saved every 100 requests or 60 s, reset at 00:00 UTC) and reports it in
+  `GET /api/live/state` as `budget: {day, requests, soft_limit, saver}`. Past 60,000 it
+  saves requests for the rest of the day: the runner polls every 15 s even while you watch
+  (a click reaches it at its next poll, within 15 s), and the page
+  shows "Saving Cloudflare requests: updates slow down for the rest of the day (UTC)" and
+  polls a running search every 10 s.
+- **Rows written.** One per command, two per logged event (row and index), one per
+  result, one search snapshot and one runner event mark per runner call, liveness
+  timestamps at most every 20-30 s, the request counter about once a minute (about
+  1.5k/day) and the `hub_id` once per storage. A full screening of the 57,899-paper corpus (about 1,000 batches) is roughly
+  12-15k rows.
 
 ## Layout of the code
 
@@ -105,6 +284,14 @@ src/
 scripts/
   make-fixture.mjs  demo data
   layout.mjs        citation-map layout (Louvain communities + ForceAtlas2, seeded)
+shared/
+  live.ts           live-search JSON types shared by the SPA and the Worker
+worker/
+  index.ts          entry point: fetch handler + the LiveHub Durable Object class
+  router.ts         /pdf/*, /api/*, /live-runner/* routing
+  access.ts, pdf.ts, session.ts   private PDFs behind Cloudflare Access
+  live/             live search: api.ts (routes), auth.ts, core.ts (hub logic),
+                    hub.ts (Durable Object), sql.ts, validate.ts, *.test.ts
 ```
 
 Conventions:
