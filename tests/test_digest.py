@@ -155,7 +155,9 @@ LONG = ("Our method reaches an accuracy of 72.45 on FEVER and improves F1 by 31.
     "234 claims were checked by annotators online",         # spaceless path, start
     LONG.replace("72.45", "72"),                            # one cut number in a long quote
     LONG.replace("72.45", "75.3"),                          # one changed number
-    LONG.replace("31.2", "31.20"),
+    LONG.replace("31.2", "31.02"),
+    LONG.replace("31.2", "312"),                            # spaceless path: point dropped
+    LONG.replace("72.45", "7245"),
 ])
 def test_check_quote_number_cut_or_changed_is_missing(quote):
     """The token alignment tolerates a changed word, never a changed number: "72.45"
@@ -170,6 +172,92 @@ def test_check_quote_number_cut_or_changed_is_missing(quote):
 ])
 def test_check_quote_tolerates_a_changed_word_around_whole_numbers(quote):
     assert dg.check_quote(quote, NUMBERS) == "approx"
+
+
+@pytest.mark.parametrize("quote, src, state", [
+    # the alignment may skip source words, never the number the quote cuts
+    ("lengths over the 1", "Thinking lengths over the 1858 items in Figure 1. We", "missing"),
+    ("lengths over the 1", "Thinking lengths over the 1,858 items in Figure 1. We", "missing"),
+    ("Activist Report 17,869 1", "Activist Report 17,869 1,169 Table 1: News", "missing"),
+    ("Activist Report 17869 1", "Activist Report 17,869 1,169 Table 1: News", "missing"),
+    # a skipped number that is not cut is still a tolerated gap
+    ("Accuracy of 72.45 and 81.2 on dev", "Accuracy of 72.45 (0.3) and 81.2 on dev", "approx"),
+    ("accuracy 72.45 72.45 on test", "accuracy 72.45 (x) 72.45 on test", "approx"),
+    ("model scores 0.74 0.81 0.79 0.90 and 0.66 on the five splits",       # a cell left out
+     "The model scores 0.74 0.78 0.81 0.79 0.90 and 0.66 on the five splits.", "approx"),
+])
+def test_check_quote_number_is_not_aligned_past_the_number_it_cuts(quote, src, state):
+    assert dg.check_quote(quote, src) == state
+
+
+REFORMAT = ("We annotate 1,234 claims and 5000 tweets; the threshold is .5 and the margin 0.25. "
+            "Recall rises to 0.50 with 12% of the labels, a gain of 3 % over Llama 3.1 and "
+            "F1 of 72.45 on the 4.0 split.")
+
+
+@pytest.mark.parametrize("quote, state", [
+    # a number written differently, same value: approx, never exact
+    ("We annotate 1234 claims", "approx"),             # thousands separator dropped
+    ("and 5,000 tweets", "approx"),                    # ... or added
+    ("the threshold is 0.5 and", "approx"),            # leading zero added
+    ("the margin .25", "approx"),                      # ... or dropped
+    ("Recall rises to 0.5 with", "approx"),            # trailing zero dropped
+    ("the margin 0.250", "approx"),                    # ... or added
+    ("F1 of 72.450 on the 4.00 split", "approx"),
+    ("We annotate 1234 claims and 5,000 posts; the threshold is 0.5 and the margin 0.250.",
+     "approx"),                                        # with a changed word too
+    # a space before "%" is no change at all
+    ("with 12 % of the labels", "exact"),
+    ("a gain of 3% over", "exact"),
+    ("We annotate 1,234 claims", "exact"),
+    # a different value is still missing: cut, shifted or another number
+    ("F1 of 72 on the", "missing"),
+    ("F1 of 72.4 on", "missing"),
+    ("over Llama 3 and", "missing"),
+    ("on the 4 split", "missing"),                     # "4" is a cut of "4.0"
+    ("F1 of 72.45 on the 4 split", "missing"),
+    ("annotate 234 claims", "missing"),
+    ("annotate 1 claims", "missing"),
+    ("We annotate 12,340 claims", "missing"),          # trailing zeros of an integer count
+    ("and 500 tweets", "missing"),
+    ("the margin 0.025", "missing"),
+    ("Recall rises to 0.05 with", "missing"),
+    ("Recall rises to 5.0 with", "missing"),
+    ("with 12.5% of the labels", "missing"),
+])
+def test_check_quote_compares_reformatted_numbers_by_value(quote, state):
+    """glm rewrites numbers ("1,234" as "1234", ".5" as "0.5", "0.50" as "0.5"): such
+    a quote is the paper's text with the same values, so approx; a cut or changed
+    number is not."""
+    assert dg.check_quote(quote, REFORMAT) == state
+
+
+def test_check_quote_by_value_tolerates_no_more_changes():
+    """Writing ".249" as "0.249" adds a word; the changes tolerated are still counted
+    in the words of the quote as written (1 in 17 here, not 3)."""
+    src = ("Table 3: nDCG. C3+G .249 .091 .148 .059 .007 .113 C4 .310 .148 .215 .098 .020 "
+           ".679 C4+G .303 .412 .209 .321 .118 in total.")
+    assert dg.check_quote("C4 0.310 0.148 0.215 0.098", src) == "approx"
+    assert dg.check_quote("zzqx .249 .091 .148 .059 .007 .113 zzqx .310 .148 .215 .098 .020 "
+                          ".679 zzqx .303 .412", src) == "missing"
+
+
+def test_check_quote_trailing_zero_in_a_long_quote():
+    assert dg.check_quote(LONG.replace("31.2", "31.20"), NUMBERS) == "approx"
+    assert dg.check_quote(LONG.replace("31.2", "31.20").replace("points", "point"),
+                          NUMBERS) == "approx"
+    assert dg.check_quote(LONG.replace("31.2", "31.21"), NUMBERS) == "missing"
+
+
+def test_normalize_by_value_leaves_versions_lists_and_words_alone():
+    text = "v3.1.3 (1,2,3) 1,23 gpt-4 7b 2019,2020 1,234.50 .5 0 .724 4.00 0.000 12,000"
+    assert dg._normalize(text, by_value=True)[0] == \
+        "v3.1.3 (1,2,3) 1,23 gpt4 7b 2019,2020 1234.5 0.5 0.724 4.0 0.0 12000"
+    assert dg._normalize(text)[0] == dg.normalize_for_match(text)
+    src = dg.QuoteSource("Llama 3.1.3 reaches 1,2,3 points")
+    assert dg.check_quote("Llama 3.1.30 reaches", src) == "missing"
+    assert dg.check_quote("reaches 1,2,3 points", src) == "exact"
+    assert dg.check_quote("reaches 123 points", src) == "missing"
 
 
 TABLE = ("Table 4: nDCG. mxbai .367 .353 .379 .385 bge .347 .442 .406 and "

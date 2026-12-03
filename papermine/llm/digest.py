@@ -22,9 +22,10 @@ aspect carries ``evidence``: one verbatim quote from the paper that supports it.
   (:func:`check_evidence`): both quote and source are normalised (NFKC,
   ligatures, curly quotes and dashes, line-break hyphenation, whitespace, case);
   a substring hit on word and number boundaries is ``"exact"``, a tolerant token
-  alignment that keeps every number whole is ``"approx"``, anything else
-  ``"missing"`` (``"empty"`` when no quote was given). The check only validates
-  the digest; it never decides relevance.
+  alignment that keeps every number whole is ``"approx"``, and so is a quote that
+  writes a number differently with the same value ("1234" for "1,234", "0.5" for
+  ".5" or "0.50"); anything else is ``"missing"`` (``"empty"`` when no quote was
+  given). The check only validates the digest; it never decides relevance.
 
 The paper text is untrusted data; the prompt says so explicitly.
 """
@@ -38,7 +39,7 @@ import re
 import time
 import unicodedata
 from difflib import SequenceMatcher
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from ..config import CFG
 from . import ollama, prompts_v2
@@ -800,6 +801,10 @@ _WORD = re.compile(r"\w+")
 # so a number is always a token of its own ("gpt4" -> "gpt" "4"; "0.42 – SMAC3",
 # normalised "0.42smac3" -> "0" "42" "smac" "3").
 _TOKEN = re.compile(r"\d+|[^\W\d]+")
+# A number check_quote's second pass writes by value (_number_value): thousands groups
+# ("1,234", "1,234.5"), a decimal (".5", "0.50") or an integer; not part of a dotted
+# version ("3.1.3"), a comma list ("1,2,3") or a word ("gpt4", "7b").
+_NUMBER = re.compile(r"(?<![\w.,])(?:(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?|\.(\d+))(?!\w|[.,]\d)")
 
 APPROX_SHARE = 0.9             # share of quote words that must align (_token_match)
 APPROX_MIN_TOKENS = 4          # words
@@ -823,6 +828,15 @@ def normalize_for_match(s: Optional[str]) -> str:
     return _normalize(s)[0]
 
 
+def _number_value(m: re.Match) -> str:
+    """A :data:`_NUMBER` match written by value: no thousands separators, a leading
+    zero, no trailing zeros after the decimal point ("1,234" -> "1234", ".5" -> "0.5",
+    "0.50" -> "0.5"). A decimal keeps one digit ("4.00" -> "4.0"): "4" is a cut of
+    "4.0", as "72" is of "72.45"."""
+    whole, frac = (m[1].replace(",", ""), m[2]) if m[1] else ("0", m[3])
+    return whole if frac is None else f"{whole}.{frac.rstrip('0') or '0'}"
+
+
 def _soft_space(m: re.Match) -> str:
     """_SPACE_BEFORE's replacement: a removed space before "." or "," and a digit
     leaves a _SOFT mark (after a bare integer _SPLIT_NUMBER removed it already)."""
@@ -830,7 +844,8 @@ def _soft_space(m: re.Match) -> str:
     return (_SOFT if m[1] in ".," and after.isdigit() else "") + m[1]
 
 
-def _normalize(s: Optional[str]) -> tuple[str, frozenset[int], frozenset[int]]:
+def _normalize(s: Optional[str], *, by_value: bool = False
+               ) -> tuple[str, frozenset[int], frozenset[int]]:
     """:func:`normalize_for_match` and two sets of offsets into it. ``breaks``: where
     two words were joined across a dash that is not a hyphen (figure / en / em dash,
     minus sign) or a dash with a space before it ("claims — they" -> "claimsthey",
@@ -838,9 +853,13 @@ def _normalize(s: Optional[str]) -> tuple[str, frozenset[int], frozenset[int]]:
     "state-of-the-art" is joined without one). ``soft``: decimal points and commas
     that had a space before them and follow a table cell (".367 .353" -> ".367.353":
     two cells, not one number). After a bare integer the space is dropped without a
-    mark: "0 .724" and "72 .45" are numbers the PDF split, kept whole like "72.45"."""
+    mark: "0 .724" and "72 .45" are numbers the PDF split, kept whole like "72.45".
+    ``by_value``: numbers are also written by value (:func:`_number_value`; a number
+    the PDF split is joined first), so ".367 .353" -> "0.367 0.353"."""
     s = unicodedata.normalize("NFKC", s or "").translate(_CHAR_MAP)
     s = _WS.sub(" ", s.casefold()).strip()
+    if by_value:
+        s = _NUMBER.sub(_number_value, _SPLIT_NUMBER.sub(r"\1", s))
     s = _DASH_SPACES.sub(lambda m: _DASH_B if m[0][0] == " " or _DASH_B in m[0] else "-", s)
     s = _WORD_HYPHEN.sub(lambda m: _BREAK if m[0] == _DASH_B else "", s)
     s = _SPLIT_NUMBER.sub(r"\1", s.replace(_DASH_B, "-"))
@@ -911,13 +930,22 @@ def _one_number(parts: list[str], seps: list[str]) -> bool:
 class QuoteSource:
     """A source text prepared once for checking many quotes against it."""
 
-    def __init__(self, text: Optional[str]):
-        self.norm, self.breaks, self.soft = _normalize(text)
+    def __init__(self, text: Optional[str], *, by_value: bool = False):
+        self.norm, self.breaks, self.soft = _normalize(text, by_value=by_value)
+        self._text = text
+        self._by_value: Optional[QuoteSource] = self if by_value else None
         self._tokens: Optional[list[str]] = None
         self._glue: Optional[list[bool]] = None
         self._index: Optional[dict[str, list[int]]] = None
         self._joined: Optional[str] = None
         self._ends: Optional[list[int]] = None
+
+    @property
+    def by_value(self) -> "QuoteSource":
+        """The same text with its numbers written by value (:func:`_normalize`)."""
+        if self._by_value is None:
+            self._by_value = QuoteSource(self._text, by_value=True)
+        return self._by_value
 
     def find(self, needle: str, start: int = 0, stop: Optional[int] = None) -> int:
         """:func:`_find_whole` in :attr:`norm`."""
@@ -984,14 +1012,28 @@ class QuoteSource:
         i = bisect.bisect_left(self._ends, k)
         return i >= len(self._ends) or self._ends[i] != k or self.glue[i]
 
-    def in_joined(self, joined: str) -> bool:
-        """Does ``joined`` (a quote's tokens without separators) occur in
-        :attr:`joined` without an edge inside a source number ("724" in "7245"
-        from "72.45")? Edges inside merged words are allowed: that is the point of
-        the spaceless comparison."""
+    def _glued(self, lo: int, hi: int) -> Iterator[int]:
+        """Offsets in ``(lo, hi)`` of :attr:`joined` between two tokens of one source
+        number ("31|2" of "31.2")."""
+        if self._ends is None:
+            self._ends = list(itertools.accumulate(len(t) for t in self.tokens))
+        for t in range(bisect.bisect_right(self._ends, lo), len(self._ends)):
+            if self._ends[t] >= hi:
+                return
+            if self.glue[t]:
+                yield self._ends[t]
+
+    def in_joined(self, joined: str, bounds: frozenset[int] = _NONE) -> bool:
+        """Does ``joined`` (a quote's tokens without separators; ``bounds``: the
+        offsets between them) occur in :attr:`joined` without an edge inside a source
+        number ("724" in "7245" from "72.45") and with every source number split
+        where the quote's is ("312" is not "31.2")? Edges inside merged words are
+        allowed: that is the point of the spaceless comparison."""
+        n = len(joined)
         i, tries = self.joined.find(joined), 0
         while i >= 0 and tries < _MAX_ANCHOR_POSITIONS:
-            if not self._splits_number(i) and not self._splits_number(i + len(joined)):
+            if (not self._splits_number(i) and not self._splits_number(i + n)
+                    and all(k - i in bounds for k in self._glued(i, i + n))):
                 return True
             tries += 1
             i = self.joined.find(joined, i + 1)
@@ -1015,14 +1057,41 @@ def _aligned(qt: list[str], window: list[str], need: int, max_span: int) -> list
 
 def _numbers_whole(qt: list[str], blocks: list, src: QuoteSource, lo: int) -> bool:
     """A number is never one of the tolerated changes: every number of the quote is
-    aligned, and no source number only in part ("by 31" against "by 31.2", "45 on"
-    against "72.45 on", "1 claims" against "1,234 claims")."""
+    aligned, no source number only in part ("by 31" against "by 31.2", "45 on"
+    against "72.45 on", "1 claims" against "1,234 claims"), and no quote number
+    aligned past a source number it cuts ("the 1" against "the 1858 items in
+    figure 1": the gap after "the" starts with 1858)."""
     got = {b.a + i for b in blocks for i in range(b.size)}
     if any(t.isdigit() and i not in got for i, t in enumerate(qt)):
         return False
     hit, glue = {lo + b.b + i for b in blocks for i in range(b.size)}, src.glue
-    return not any((p > 0 and glue[p - 1] and p - 1 not in hit) or (glue[p] and p + 1 not in hit)
-                   for p in hit)
+    if any((p > 0 and glue[p - 1] and p - 1 not in hit) or (glue[p] and p + 1 not in hit)
+           for p in hit):
+        return False
+    for prev, b in itertools.pairwise(blocks):
+        g = lo + prev.b + prev.size                     # the first source token of a gap
+        if g == lo + b.b or not qt[b.a].isdigit() or not src.tokens[g].isdigit():
+            continue
+        e = g
+        while glue[e]:
+            e += 1
+        if _cuts_number(qt[b.a:], src.tokens[g:e + 1]):
+            return False
+    return True
+
+
+def _cuts_number(qt: list[str], number: list[str]) -> bool:
+    """Do the quote tokens ``qt`` start with a cut of the source ``number`` (its
+    tokens): "1" of "1169" or of "1,169", "72.4" or "72" of "72.45"? Not the whole
+    number, and not another number ("0.81" is no cut of "0.78")."""
+    i = 0
+    while i < len(number) and i < len(qt) and qt[i] == number[i]:
+        i += 1
+    if i == len(number):
+        return False
+    if i == len(qt) or not qt[i].isdigit():
+        return i > 0
+    return number[i].startswith(qt[i])
 
 
 def _token_match(qt: list[str], src: QuoteSource, words: int) -> bool:
@@ -1081,6 +1150,21 @@ def _fragments_match(q: str, src: QuoteSource) -> bool:
     return False
 
 
+def _match(q: str, src: QuoteSource, words: int) -> str:
+    """:func:`check_quote` of the normalised, edge-stripped quote ``q`` of ``words``
+    words (:func:`_token_match`)."""
+    if src.find(q) >= 0:
+        return "exact"
+    qt = _TOKEN.findall(q)
+    joined = "".join(qt)
+    if (len(joined) >= SPACELESS_MIN_CHARS
+            and src.in_joined(joined, frozenset(itertools.accumulate(map(len, qt))))):
+        return "approx"
+    if _fragments_match(q, src) or _token_match(qt, src, words):
+        return "approx"
+    return "missing"
+
+
 def check_quote(quote: Optional[str], source: "str | QuoteSource | None") -> str:
     """``"exact"`` | ``"approx"`` | ``"missing"`` | ``"empty"`` for one quote.
 
@@ -1092,21 +1176,22 @@ def check_quote(quote: Optional[str], source: "str | QuoteSource | None") -> str
     words; no edge inside a source number), or >= 90 % of its words aligned in one
     run with small gaps and every number aligned whole as its own token ("by 31" is
     not "by 31.2", "by 32.1" not "by 31.2"; "0.42 – SMAC3" keeps 0.42 a number), or
-    "..."-separated parts found in order (whole words). missing: none of these.
+    "..."-separated parts found in order (whole words), or any of these once the
+    numbers of quote and source are written by value ("1234" for "1,234", "0.5" for
+    ".5" or "0.50"; "72" is still not "72.45", nor "4" "4.0"). missing: none of these.
     """
     q = _EDGES.sub("", normalize_for_match(quote))
     if not q:
         return "empty"
     src = source if isinstance(source, QuoteSource) else QuoteSource(source)
-    if src.find(q) >= 0:
-        return "exact"
-    qt = _TOKEN.findall(q)
-    joined = "".join(qt)
-    if len(joined) >= SPACELESS_MIN_CHARS and src.in_joined(joined):
-        return "approx"
-    if _fragments_match(q, src) or _token_match(qt, src, len(_WORD.findall(q))):
-        return "approx"
-    return "missing"
+    words = len(_WORD.findall(q))
+    state = _match(q, src, words)
+    if state == "missing" and any(c.isdigit() for c in q):
+        # as many changes tolerated as in the quote as written: ".5" -> "0.5" adds none
+        qv = _EDGES.sub("", _normalize(quote, by_value=True)[0])
+        if _match(qv, src.by_value, words) != "missing":
+            return "approx"
+    return state
 
 
 def check_evidence(data: dict, source: "str | QuoteSource | None") -> dict:
