@@ -1,8 +1,9 @@
-"""Knowledge-base commands: ``pm fetch | summarize | cite | dashboard | run``.
+"""Knowledge-base commands: ``pm fetch | summarize | digest | cite | dashboard | run``.
 
     pm fetch [TOPIC] [--venue KEY] [--min-score 2] [--limit N] [--id PID ...]
     pm pdfs push [--dry-run] [--limit N] [--bucket NAME]  copy PDFs to the private R2 bucket
     pm summarize [TOPIC] [--venue KEY] [--min-score 2] [--limit N] [--force] [--id PID ...]
+    pm digest PID [PID ...] [--no-fetch] [--force]   topic-neutral 8-aspect digests (glm)
     pm cite TOPIC [--min-score 2] [--id PID ...] [--no-s2] [--force] [--max-title-searches N]
     pm dashboard TOPIC [--out DIR] [--no-check]      export the dashboard JSON (+ validate)
     pm dashboard --check DIR                         validate an existing data directory
@@ -91,6 +92,18 @@ def cmd_summarize(args) -> int:
     try:
         stats = summarize(args.topic, venue_key=args.venue, min_score=args.min_score,
                           limit=args.limit, force=args.force, ids=args.ids)
+    except OllamaError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    return 0 if stats["failed"] == 0 else 1
+
+
+def cmd_digest(args) -> int:
+    from ..llm.ollama import OllamaError
+    from ..pipeline.digest import digest_ids
+
+    try:
+        stats = digest_ids(args.ids, fetch_pdf=not args.no_fetch, force=args.force)
     except OllamaError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
@@ -210,7 +223,8 @@ def cmd_run(args) -> int:
 
 # ----------------------------------------------------------------- registration
 def register(sub) -> None:
-    """Register fetch / summarize / cite / dashboard / run on the ``pm`` sub-parsers."""
+    """Register fetch / pdfs / summarize / digest / cite / dashboard / run on the ``pm``
+    sub-parsers."""
     p = sub.add_parser("fetch", help="download PDFs for a topic's relevant papers (or a venue)")
     _selection_args(p)
     p.add_argument("--limit", type=int, default=None)
@@ -233,6 +247,14 @@ def register(sub) -> None:
     p.add_argument("--force", action="store_true",
                    help="re-summarize papers that already have a summary")
     p.set_defaults(func=cmd_summarize)
+
+    p = sub.add_parser("digest", help="topic-neutral 8-aspect digests (glm) of explicit papers, "
+                                      "with verified evidence quotes")
+    p.add_argument("ids", nargs="+", metavar="PID", help="corpus id(s)")
+    p.add_argument("--no-fetch", action="store_true",
+                   help="never download a missing PDF (use a local PDF or the abstract)")
+    p.add_argument("--force", action="store_true", help="re-digest papers that have a digest")
+    p.set_defaults(func=cmd_digest)
 
     p = sub.add_parser("cite", help="resolve references (OpenAlex, S2 fallback) + core works")
     _selection_args(p, topic_required=True)

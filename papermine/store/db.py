@@ -17,7 +17,7 @@ papers_fts  FTS5 over title + abstract + summary
 v0.3 corpus / knowledge-base tables (see SPEC §3)
 -------------------------------------------------
 corpus (+ corpus_fts), topic_hits, judgments, summaries, works, refs,
-paper_works, runs.
+paper_works, runs; digests (topic-neutral 8-aspect digests, docs/live-search.md).
 
 Helpers never commit; callers own transactions (commit per batch/paper). JSON
 list/dict columns are encoded/decoded by the helpers. Connections use WAL and a
@@ -183,6 +183,15 @@ CREATE TABLE IF NOT EXISTS triage (
     PRIMARY KEY (topic, paper_id)
 );
 CREATE INDEX IF NOT EXISTS idx_triage_score ON triage(topic, score);
+
+-- topic-neutral 8-aspect digests (papermine/llm/digest.py, one per paper, shared by
+-- every live search). coverage / checks / data are JSON.
+CREATE TABLE IF NOT EXISTS digests (
+    paper_id TEXT PRIMARY KEY, version TEXT, model TEXT, think TEXT,
+    level TEXT,                                      -- 'fulltext' | 'abstract'
+    source_chars INTEGER, coverage TEXT, checks TEXT, data TEXT, seconds REAL,
+    created_at TEXT DEFAULT (datetime('now'))
+);
 """
 
 # Columns added to legacy tables after v0.2: (table, column, DDL type).
@@ -787,6 +796,54 @@ def get_summary_v2(conn, pid: str) -> Optional[dict]:
         return None
     return {"model": row["model"], "level": row["level"], "source_chars": row["source_chars"],
             "created_at": row["created_at"], "data": _loads(row["json"], {})}
+
+
+# =========================================================================== digests (v3)
+DIGEST_COLS = ("version", "model", "think", "level", "source_chars", "coverage", "checks",
+               "data", "seconds")
+_DIGEST_JSON = ("coverage", "checks", "data")
+
+
+def set_digest(conn, pid: str, **fields) -> None:
+    """Insert or update the digest of one paper.
+
+    ``fields`` are :data:`DIGEST_COLS` (``coverage`` / ``checks`` / ``data`` are
+    dicts, JSON-encoded here). On update only the given columns change; every
+    call stamps ``created_at``. Unknown names or a ``level`` other than
+    'fulltext' / 'abstract' raise ValueError."""
+    bad = [k for k in fields if k not in DIGEST_COLS]
+    if bad:
+        raise ValueError(f"set_digest: unknown column(s) {bad}")
+    if "level" in fields and fields["level"] not in ("fulltext", "abstract"):
+        raise ValueError(f"digest level must be 'fulltext' or 'abstract', got {fields['level']!r}")
+    vals = dict(fields)
+    for k in _DIGEST_JSON:
+        if k in vals:
+            vals[k] = None if vals[k] is None else _dumps(vals[k])
+    if "source_chars" in vals:
+        vals["source_chars"] = _opt_int(vals["source_chars"])
+    if "seconds" in vals and vals["seconds"] is not None:
+        vals["seconds"] = float(vals["seconds"])
+    cols = list(vals)
+    upd = ", ".join([f"{c}=excluded.{c}" for c in cols] + ["created_at=excluded.created_at"])
+    conn.execute(
+        f"""INSERT INTO digests (paper_id, {', '.join(cols + ['created_at'])})
+            VALUES ({', '.join('?' * (len(cols) + 1))}, datetime('now'))
+            ON CONFLICT(paper_id) DO UPDATE SET {upd}""",
+        (pid, *(vals[c] for c in cols)),
+    )
+
+
+def get_digest(conn, pid: str) -> Optional[dict]:
+    """``{paper_id, version, model, think, level, source_chars, coverage, checks,
+    data, seconds, created_at}`` (JSON columns decoded, ``{}`` when empty) or None."""
+    row = conn.execute("SELECT * FROM digests WHERE paper_id = ?", (pid,)).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    for k in _DIGEST_JSON:
+        d[k] = _loads(d.get(k), {})
+    return d
 
 
 # =========================================================================== works / refs
