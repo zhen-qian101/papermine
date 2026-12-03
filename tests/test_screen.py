@@ -103,7 +103,8 @@ def test_variant_key_normalisation():
     assert topics.variant_key(cv, "V4") == "V4_multimodal_table_chart"
     assert topics.variant_key(cv, "v10_whatever") == "V10_llm_agentic_factchecking"
     assert topics.variant_key(cv, "V1") == "V1_evidence_retrieval"
-    assert topics.variant_key(cv, "V99") is None and topics.variant_key(cv, 3) is None
+    assert topics.variant_key(cv, "V99") is None and topics.variant_key(cv, 99) is None
+    assert topics.variant_key(cv, 3) == "V3_climate"      # integer ids (glm sends them)
     assert topics.normalize_variants(cv, ["V0", "V0_core_scv", "bogus", "v5"]) == \
         ["V0_core_scv", "V5_numerical"]
 

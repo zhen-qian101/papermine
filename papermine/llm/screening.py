@@ -61,7 +61,11 @@ def llm_options() -> dict:
         think = parse_think(think)
     except ValueError:
         think = "high"
-    if think in (False, "low", "medium"):
+    # glm accepts only "high" / "max" here (ollama.check_think enforces it):
+    # True/xhigh -> "max" (never send a boolean), anything lower -> "high".
+    if think is True or think == "xhigh":
+        think = "max"
+    elif think not in ("high", "max"):
         think = "high"
     return {
         "model": m.screen,

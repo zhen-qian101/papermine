@@ -326,3 +326,78 @@ def test_canonicalize_themes_inverted_shape(monkeypatch):
     out = prompts.canonicalize_themes(["Dynamic Benchmarking", "Static Benchmarking", "Noise"])
     assert out == {"Dynamic Benchmarking": "Benchmarking",
                    "Static Benchmarking": "Benchmarking", "Noise": "Noise"}
+
+
+# ---------------------------------------------------------------- glm quirks (2026-12-03)
+def test_missing_commas_between_objects_are_repaired():
+    # glm at think=max sometimes writes "}\n{" inside an array
+    text = '[{"i": 0, "s": 2, "v": ["V1"]}\n{"i": 3, "s": 1, "v": []}]'
+    assert _extract_json(text, list) == [{"i": 0, "s": 2, "v": ["V1"]},
+                                         {"i": 3, "s": 1, "v": []}]
+    # a bare sequence of objects becomes an array
+    assert _extract_json('{"i": 0, "s": 2}\n{"i": 1, "s": 3}', list) == \
+        [{"i": 0, "s": 2}, {"i": 1, "s": 3}]
+    # valid JSON is untouched by the fallback (strings with "}{" are kept)
+    assert _extract_json('[{"why": "a}{b"}]', list) == [{"why": "a}{b"}]
+
+
+def test_single_record_is_not_unwrapped_into_its_own_list_field():
+    # old behaviour returned ["V1"] (the variant ids) for a lone scoring object
+    with pytest.raises(OllamaJSONError):
+        _extract_json('{"i": 5, "s": 2, "v": ["V1"], "why": "x"}', list)
+    with pytest.raises(OllamaJSONError):
+        _extract_json('{"i": 5, "s": 2, "v": []}', list)
+    assert _extract_json('{"papers": []}', list) == []
+    assert _extract_json('{"papers": [{"i": 1}]}', list) == [{"i": 1}]
+
+
+# ------------------------------------------- prose with bracketed indices (2026-12-03)
+@pytest.mark.parametrize("text, want", [
+    ('Papers [1] and [3] fit the topic.\n[{"i": 1, "s": 2}, {"i": 3, "s": 1}]',
+     [{"i": 1, "s": 2}, {"i": 3, "s": 1}]),
+    ('Relevant: [0], [2]-[4] (see [2]).\n\n[{"i": 0, "s": 3}]', [{"i": 0, "s": 3}]),
+    # indices in prose, then an array whose commas glm left out
+    ('Papers [1] fit.\n[{"i": 1, "s": 2}\n{"i": 3, "s": 1}]',
+     [{"i": 1, "s": 2}, {"i": 3, "s": 1}]),
+    # a fenced "[1]" before the fenced answer
+    ('Index ```[1]``` looks best.\n```json\n[{"i": 1, "s": 2}]\n```', [{"i": 1, "s": 2}]),
+])
+def test_extract_json_list_prefers_an_array_of_objects(text, want):
+    """When a list is expected, bracketed indices in prose before the real array
+    ("Papers [1] and [3] fit") are not the answer: [1] made the batch fail."""
+    assert _extract_json(text, list) == want
+
+
+@pytest.mark.parametrize("text, want", [
+    # an empty array that comes first is the answer, not a format example after it
+    ('```json\n[]\n```\nExample: [{"i": 0, "s": 3}]', []),
+    ('[]\nFormat was [{"i": 0}]', []),
+    ('{"papers": []} then [{"i": 1}]', []),
+    # after indices in prose it is not: prose and array may disagree, so the bare
+    # indices are returned (score.check_reply rejects them and the batch is asked again)
+    ('Relevant papers: [2], [5]\n\n[]', [2]),
+    ('Papers [0]-[59] reviewed, none relevant.\n[]', [0]),
+    ('Index ```[1]``` and ```[]``` here', [1]),
+])
+def test_extract_json_list_an_empty_array_is_never_beaten_or_promoted(text, want):
+    assert _extract_json(text, list) == want
+
+
+def test_extract_json_list_falls_back_to_bare_values():
+    # no array of objects anywhere: the first array is still returned (score.check_reply
+    # rejects it), and other expected types are unchanged
+    assert _extract_json("Relevant: [1] and [2].", list) == [1]
+    assert _extract_json('[1, 2]', list) == [1, 2]
+    assert _extract_json('Papers [1] fit. {"a": 1}', None) == [1]
+    assert _extract_json('Papers [1] fit. {"a": 1}', dict) == {"a": 1}
+
+
+def test_chat_json_takes_the_array_after_bracketed_indices(keyed, monkeypatch):
+    calls = []
+
+    def chat(prompt, **kw):
+        calls.append(prompt)
+        return ollama.LLMReply('Papers [0] and [2] fit.\n[{"i": 0}, {"i": 2}]', "", 1, "stop")
+    monkeypatch.setattr(ollama, "chat", chat)
+    assert ollama.chat_json("p", expected=list) == [{"i": 0}, {"i": 2}]
+    assert len(calls) == 1                              # no repair call

@@ -14,9 +14,14 @@ Behaviour worth knowing:
   it never lowers the thinking effort (user requirement: glm-5.3-flash runs at
   "high"/"max"). The glm models (``CFG.models.summarize``/``screen``) default
   to ``CFG.models.think`` ("max") and ``CFG.models.num_predict/num_ctx``.
+* For those glm models :func:`chat` refuses (raises :class:`OllamaError`, sends
+  nothing) any effective think other than ``"high"`` or ``"max"`` — booleans,
+  ``"xhigh"``, ``"medium"``, ``"low"`` and None included (:data:`GLM_THINK`).
 * Ollama's ``format`` JSON schema is not enforced by every cloud model, so
   :func:`chat_json` parses robustly (:func:`_extract_json`), checks the expected
-  top-level type and makes ONE repair call on failure.
+  top-level type and makes ONE repair call on failure. When a list is expected,
+  an array of objects wins over bracketed indices in prose before it (an empty
+  array never does: it is the answer only when it comes first).
 * Transient network failures (HTTP 429/5xx, dropped connections, short reads,
   timeouts) are retried with backoff, honouring ``Retry-After``.
 * A cross-process file-lock semaphore (:class:`_CloudSlot`) keeps at most
@@ -27,6 +32,7 @@ Behaviour worth knowing:
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import http.client
@@ -35,6 +41,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -85,6 +92,27 @@ def _lock_dir() -> Path:
     return Path.home() / ".cache" / "papermine" / "locks"
 
 
+class SlotWaitCancelled(OllamaError):
+    """A slot-wait hook gave up waiting for the shared cloud slot (nothing was sent)."""
+
+
+_SLOT_HOOK = threading.local()
+
+
+@contextlib.contextmanager
+def slot_wait_hook(fn):
+    """While active in this thread, a request that waits for the shared cloud slot
+    calls ``fn(waited_seconds)`` about once a second. ``fn`` may report the wait
+    (the live engine emits ``waiting_slot``) or raise :class:`SlotWaitCancelled`
+    to give up; the request then raises it without sending anything."""
+    prev = getattr(_SLOT_HOOK, "fn", None)
+    _SLOT_HOOK.fn = fn
+    try:
+        yield
+    finally:
+        _SLOT_HOOK.fn = prev
+
+
 class _CloudSlot:
     """Cross-process semaphore over the shared cloud-model slots.
 
@@ -95,15 +123,89 @@ class _CloudSlot:
     live in a per-user directory (see :func:`_lock_dir`), named by a hash of
     the host, so processes with different storage roots still share them. The
     lock is held only for the duration of one request.
+
+    **First come, first served.** A process that releases the slot and asks
+    again a few milliseconds later would otherwise always beat a process that
+    is polling for it (a long ``pm summarize`` or full screening would starve
+    the live-search runner). Every waiter therefore drops a ticket file
+    ``queue_<host>_<time_ns>_<pid>_<thread>.wait``; only the ``n`` oldest live
+    tickets may try the locks. Tickets are refreshed while waiting; a ticket
+    whose process is gone, or that was not refreshed for :attr:`STALE` seconds,
+    is removed by the next waiter. If tickets cannot be written the slot falls
+    back to plain polling.
     """
 
-    WARN_AFTER = 60.0  # seconds of waiting before telling the user
+    WARN_AFTER = 60.0   # seconds of waiting before telling the user
+    POLL = 0.2          # seconds between lock attempts
+    REFRESH = 5.0       # seconds between ticket mtime refreshes
+    STALE = 30.0        # a ticket not refreshed for this long is dead
+    HOOK_EVERY = 1.0    # seconds between slot_wait_hook calls while waiting
 
     def __init__(self, n: int):
         self.n = max(1, int(n))
         self.dir = _lock_dir()
         self.tag = hashlib.sha1(CFG.ollama.host.encode("utf-8")).hexdigest()[:10]
         self._fh = None
+
+    # ------------------------------------------------------------ tickets
+    def _new_ticket(self) -> Optional[Path]:
+        t = self.dir / (f"queue_{self.tag}_{time.time_ns():020d}_{os.getpid()}"
+                        f"_{threading.get_ident()}.wait")
+        try:
+            t.touch()
+            return t
+        except OSError:
+            return None
+
+    @staticmethod
+    def _pid_alive(pid: int) -> bool:
+        if pid == os.getpid():
+            return True
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except (PermissionError, OSError):
+            return True
+        return True
+
+    def _my_turn(self, ticket: Path) -> bool:
+        """True if ``ticket`` is among the ``n`` oldest live tickets."""
+        now = time.time()
+        live = []
+        for t in self.dir.glob(f"queue_{self.tag}_*.wait"):
+            if t != ticket:
+                try:
+                    pid = int(t.name.split("_")[3])
+                    stale = now - t.stat().st_mtime > self.STALE or not self._pid_alive(pid)
+                except (ValueError, IndexError, OSError):
+                    stale = True
+                if stale:
+                    try:
+                        t.unlink()
+                    except OSError:
+                        pass
+                    continue
+            live.append(t.name)
+        live.sort()
+        try:
+            return live.index(ticket.name) < self.n
+        except ValueError:          # our ticket vanished (cleaned by someone): just try
+            return True
+
+    def _try_locks(self) -> bool:
+        for i in range(self.n):
+            path = self.dir / f"cloud_{self.tag}_slot{i}.lock"
+            fh = open(path, "w")
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self._fh = fh
+                return True
+            except OSError as e:
+                fh.close()
+                if e.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
+                    raise OllamaError(f"cannot lock {path}: {e}") from e
+        return False
 
     def __enter__(self):
         if fcntl is None:
@@ -114,24 +216,35 @@ class _CloudSlot:
             raise OllamaError(f"cannot create lock directory {self.dir}: {e}") from e
         started = time.monotonic()
         next_warn = started + self.WARN_AFTER
-        while True:
-            for i in range(self.n):
-                path = self.dir / f"cloud_{self.tag}_slot{i}.lock"
-                fh = open(path, "w")
-                try:
-                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    self._fh = fh
+        ticket = self._new_ticket()
+        next_refresh = started + self.REFRESH
+        next_hook = started
+        hook = getattr(_SLOT_HOOK, "fn", None)
+        try:
+            while True:
+                if (ticket is None or self._my_turn(ticket)) and self._try_locks():
                     return self
-                except OSError as e:
-                    fh.close()
-                    if e.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
-                        raise OllamaError(f"cannot lock {path}: {e}") from e
-            now = time.monotonic()
-            if now >= next_warn:
-                print(f"papermine: waiting {now - started:.0f}s for an Ollama cloud slot "
-                      f"(max_concurrency={self.n})...", file=sys.stderr)
-                next_warn = now + self.WARN_AFTER
-            time.sleep(0.5)  # all slots busy — wait and retry
+                now = time.monotonic()
+                if hook is not None and now >= next_hook:
+                    next_hook = now + self.HOOK_EVERY
+                    hook(now - started)     # may raise SlotWaitCancelled (ticket removed below)
+                if ticket is not None and now >= next_refresh:
+                    try:
+                        os.utime(ticket)
+                    except OSError:         # removed as stale (e.g. after a suspend): re-queue
+                        ticket = self._new_ticket()
+                    next_refresh = now + self.REFRESH
+                if now >= next_warn:
+                    print(f"papermine: waiting {now - started:.0f}s for an Ollama cloud slot "
+                          f"(max_concurrency={self.n})...", file=sys.stderr)
+                    next_warn = now + self.WARN_AFTER
+                time.sleep(self.POLL)
+        finally:
+            if ticket is not None:
+                try:
+                    ticket.unlink()
+                except OSError:
+                    pass
 
     def __exit__(self, *exc):
         if self._fh is not None:
@@ -237,8 +350,38 @@ def _post(path: str, payload: dict, *, timeout: int, retries: int = 3) -> dict:
 
 
 # --------------------------------------------------------------------------- chat
+# The only thinking efforts the user allows for the glm pipeline models. Boolean
+# true lets glm run away (empty answers); lower levels lose quality; "xhigh" is
+# not one of the two levels the user signed off.
+GLM_THINK = ("max", "high")
+
+
+def _is_glm_model(model: str) -> bool:
+    """True for the glm pipeline models (``CFG.models.summarize`` / ``screen``)."""
+    m = CFG.models
+    return bool(model) and model in (m.summarize, m.screen)
+
+
+def check_think(model: str, think: Any) -> None:
+    """Raise :class:`OllamaError` when ``think`` is not allowed for ``model``.
+
+    For the glm pipeline models only ``"high"`` and ``"max"`` (exact strings)
+    pass; every other model is unrestricted.
+    """
+    if _is_glm_model(model) and not (isinstance(think, str) and think in GLM_THINK):
+        raise OllamaError(
+            f"Refusing to call {model} with think={think!r}: the glm pipeline models must "
+            "run with thinking \"max\" or \"high\" (never a boolean, \"xhigh\", \"medium\" or "
+            "\"low\"). Set [models].think / PM_MODEL_THINK to \"max\" or \"high\", or pass "
+            "think=\"max\"."
+        )
+
+
 def _chat_once(prompt: str, *, system: Optional[str], model: str, think: bool | str,
                num_predict: int, num_ctx: int, timeout: int) -> LLMReply:
+    # Re-checked here because this is the one place that builds the payload:
+    # a disallowed think level must never be sent, whoever calls this.
+    check_think(model, think)
     messages = []
     if system:
         messages.append({"role": "system", "content": system})
@@ -290,6 +433,10 @@ def chat(
     ``[ollama]`` settings. On :class:`OllamaTruncated` the call is retried once
     at the SAME think level with ``num_predict = max(2*num_predict, 65536)``
     (thinking effort is never lowered); a second truncation is raised.
+
+    For the glm pipeline models an effective think other than ``"high"`` /
+    ``"max"`` raises :class:`OllamaError` before anything is sent
+    (:func:`check_think`).
     """
     if not CFG.ollama.api_key:
         raise OllamaError(
@@ -298,7 +445,11 @@ def chat(
         )
     eff_model = model or CFG.ollama.model
     d_think, d_predict, d_ctx = _defaults_for(eff_model)
-    eff_think = d_think if think is None else parse_think(think)
+    try:
+        eff_think = d_think if think is None else parse_think(think)
+    except ValueError as e:              # e.g. think="maximum": a user-facing setting error
+        raise OllamaError(str(e)) from None
+    check_think(eff_model, eff_think)
     eff_predict = num_predict or d_predict
     kw = dict(
         system=system,
@@ -388,7 +539,12 @@ def _coerce_type(v: Any, exp: Optional[type]) -> Any:
     """Unwrap the common wrapper shapes: {"items": [...]} for a list, [{...}] for a dict."""
     if exp is list and isinstance(v, dict):
         lists = [x for x in v.values() if isinstance(x, list)]
-        if len(lists) == 1:
+        # A wrapper holds records ({"papers": [{...}]}) or is a lone empty list
+        # ({"papers": []}). A single record's own list field (a scoring object's
+        # "v": ["V1"]) is NOT a wrapper: unwrapping it returned variant ids.
+        if len(lists) == 1 and (
+                (lists[0] and all(isinstance(e, dict) for e in lists[0]))
+                or (not lists[0] and len(v) == 1)):
             return lists[0]
     if exp is dict and isinstance(v, list) and len(v) == 1 and isinstance(v[0], dict):
         return v[0]
@@ -422,8 +578,37 @@ def _top_level_starts(text: str):
             depth -= 1
 
 
+def _records(v: Any) -> int:
+    """How well a list fits ``expected=list`` (every caller wants an array of
+    objects): 2 = it holds an object, 1 = empty, 0 = bare values only ("[1]")."""
+    if any(isinstance(e, dict) for e in v):
+        return 2
+    return 0 if v else 1
+
+
 def _scan(text: str, exp: Optional[type]) -> tuple[bool, Any]:
+    """The first JSON value of type ``exp`` in ``text`` (prose around it ignored).
+
+    When a list is expected and the first array holds bare values only, a later
+    array holding objects wins: in "Papers [1] and [3] fit. [{...}]" the indices
+    are prose, not the answer. Otherwise the first array is returned: an empty one
+    found first is the answer ("[] (format: [{...}])" gives []), and one after the
+    bare values is not ("Relevant: [2], [5]. []" gives [2], which
+    ``live.score.check_reply`` rejects, so the batch is asked again)."""
     dec = json.JSONDecoder()
+    first: list = []                          # list expected: the first array, bare values
+
+    def take(v: Any) -> bool:                 # True: v is the answer, stop scanning
+        v = _coerce_type(v, exp)
+        if not _type_ok(v, exp):
+            return False
+        if exp is list and (_records(v) == 0 or (first and not v)):
+            if not first:
+                first.append(v)
+            return False
+        first[:] = [v]
+        return True
+
     # Pass 1: values that start at bracket depth 0 (skips inner fragments).
     for n, i in enumerate(_top_level_starts(text)):
         if n >= _MAX_CANDIDATES:
@@ -432,9 +617,8 @@ def _scan(text: str, exp: Optional[type]) -> tuple[bool, Any]:
             v, _ = dec.raw_decode(text, i)
         except json.JSONDecodeError:
             continue
-        v = _coerce_type(v, exp)
-        if _type_ok(v, exp):
-            return True, v
+        if take(v):
+            return True, first[0]
     # Pass 2 (prose with unbalanced brackets before the JSON): any start whose
     # value runs to the end of the text, followed by bracket/quote-free prose.
     tried = 0
@@ -451,34 +635,83 @@ def _scan(text: str, exp: Optional[type]) -> tuple[bool, Any]:
         rest = text[end:]
         if any(c in rest for c in '{}[]"'):
             continue
-        v = _coerce_type(v, exp)
-        if _type_ok(v, exp):
-            return True, v
-    return False, None
+        if take(v):
+            return True, first[0]
+    return (True, first[0]) if first else (False, None)
+
+
+_OBJ_GAP = re.compile(r"\}(\s*)\{")
+
+
+def _missing_commas(candidates: list[str], exp: Optional[type]) -> Any:
+    """Last resort for arrays where glm left out the commas between objects
+    (``}\\n{``, seen at think=max): insert them and parse again. A bare
+    sequence of objects is wrapped in ``[...]``. Returns None if that fails."""
+    for cand in candidates:
+        fixed = _OBJ_GAP.sub(r"},\1{", cand)
+        if fixed == cand:
+            continue
+        tries = [fixed]
+        if fixed.lstrip().startswith("{"):
+            tries.append("[" + fixed + "]")
+        for t in tries:
+            try:
+                v = _coerce_type(json.loads(t), exp)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(v, list):
+                return v
+        ok, v = _scan(fixed, exp)
+        if ok and isinstance(v, list) and (exp is not list or _records(v) == 2):
+            return v
+    return None
 
 
 def _extract_json(text: str, expected: Any = None) -> Any:
     """Parse an LLM reply as JSON of the expected top-level type.
 
     Order: whole text → each fenced block → depth-0 ``{``/``[`` positions with
-    ``raw_decode`` (trailing prose ignored) → a conservative tail fallback.
+    ``raw_decode`` (trailing prose ignored) → a conservative tail fallback →
+    arrays with missing commas between objects. When a list is expected and the
+    reply is not one JSON value, the first array found is the answer unless it
+    holds bare values only ("Papers [1] and [3] fit", indices in prose): then the
+    first array holding objects found after it wins, and the bare one is returned
+    only when there is none (an empty array after it does not win, see
+    :func:`_scan`).
     Raises :class:`OllamaJSONError` if nothing of the right type is found.
     """
     exp = _expected_type(expected)
     text = _THINK_TAG.sub("", text or "").strip()
     candidates = [text]
     candidates += [m.group(2).strip() for m in _FENCE.finditer(text)]
+    weak: list = []                     # list expected: the first array of bare values
+
+    def answer(v: Any) -> bool:         # list expected: is v the answer, or look further?
+        if _records(v) == 2 or (not v and not weak):
+            return True
+        if not weak and v:
+            weak.append(v)
+        return False
+
     for cand in candidates:
         try:
             v = _coerce_type(json.loads(cand), exp)
         except json.JSONDecodeError:
             continue
+        if exp is list and isinstance(v, list) and cand is not text and not answer(v):
+            continue                    # a fenced "[1]": look further first
         if _type_ok(v, exp) or (exp is None and cand is text):
             return v
     for cand in candidates[1:] + [text]:
         ok, v = _scan(cand, exp)
-        if ok:
+        if ok and (exp is not list or answer(v)):
             return v
+    if exp in (list, None):
+        v = _missing_commas(candidates[1:] + [text], exp)
+        if v is not None:
+            return v
+    if weak:
+        return weak[0]
     want = {dict: "object", list: "array"}.get(exp, "value")
     raise OllamaJSONError(f"model reply is not a valid JSON {want}: {text[:160]!r}",
                           text=text)

@@ -78,16 +78,24 @@ def variant_keys(mod: ModuleType) -> list[str]:
 
 
 _SHORT = re.compile(r"^\s*(v\d+)(?!\d)", re.I)
+_DIGITS = re.compile(r"^\s*(\d+)\s*$")
 
 
 def variant_key(mod: ModuleType, raw: object) -> Optional[str]:
     """Canonical variant key for ``raw`` or None.
 
-    Accepts the exact key, any case, or the short id (``'V4'``,
-    ``'v4_multimodal'``) — LLM output often abbreviates.
+    Accepts the exact key, any case, the short id (``'V4'``, ``'v4_multimodal'``)
+    or the bare number (``4``, ``'4'`` -> the key whose short id is ``V4``) —
+    LLM output often abbreviates, and glm sometimes returns variant ids as
+    integers.
     """
+    if isinstance(raw, int) and not isinstance(raw, bool):   # True is not variant 1
+        raw = f"V{raw}" if raw >= 0 else ""
     if not isinstance(raw, str) or not raw.strip():
         return None
+    m = _DIGITS.match(raw)
+    if m:
+        raw = f"V{int(m.group(1))}"                             # "03" -> "V3"
     keys = variant_keys(mod)
     s = raw.strip()
     if s in keys:
@@ -105,9 +113,12 @@ def variant_key(mod: ModuleType, raw: object) -> Optional[str]:
 
 
 def normalize_variants(mod: ModuleType, raw: object) -> list[str]:
-    """List of canonical variant keys from ``raw`` (str or list); unknown dropped,
-    duplicates removed, order kept."""
-    items = [raw] if isinstance(raw, str) else (list(raw) if isinstance(raw, (list, tuple)) else [])
+    """List of canonical variant keys from ``raw`` (str, int or a list of them);
+    unknown dropped, duplicates removed, order kept."""
+    if isinstance(raw, (str, int)) and not isinstance(raw, bool):
+        items: list = [raw]
+    else:
+        items = list(raw) if isinstance(raw, (list, tuple)) else []
     out: list[str] = []
     for it in items:
         k = variant_key(mod, it)

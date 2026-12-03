@@ -111,7 +111,11 @@ def test_prepare_text_budgets_body_and_references():
     refs = "References\n" + ("[1] A. Author. Some title. 2020.\n" * 1_500)   # ~50k
     appendix = "Appendix A\nExtra details " * 10
     body_out, refs_out = prompts_v2.prepare_text(body + "\n" + refs + "\n" + appendix)
-    assert len(body_out) <= prompts_v2.BODY_BUDGET
+    # The body is cut to its budget; the appendix has its own budget and is still read.
+    body_part, _, appendix_part = body_out.partition("\n\nAppendix A")
+    assert len(body_part) <= prompts_v2.BODY_BUDGET
+    assert appendix_part.endswith("Extra details")
+    assert len(body_out) <= prompts_v2.BODY_BUDGET + prompts_v2.APPENDIX_BUDGET
     assert "[...]" in body_out
     assert body_out.startswith("Introduction")
     assert refs_out.startswith("References") and len(refs_out) <= prompts_v2.REFS_BUDGET

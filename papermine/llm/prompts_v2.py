@@ -10,12 +10,15 @@ links those). Model facts that shape this module:
   coerced to the contract enums (:func:`coerce_summary`). An unusable reply gets
   ONE repair call (same model, same thinking effort) that sees the problems.
 * Thinking effort is ``CFG.models.think`` (default ``"max"``; user requirement:
-  high or max, never boolean ``true``). On ``done_reason == "length"`` the call
-  is retried ONCE with ``num_predict`` doubled (≥ 65536) at the SAME think level
-  — thinking is never downgraded; a second truncation raises
-  :class:`~papermine.llm.ollama.OllamaTruncated`.
-* Input budget: up to 110k chars of body text (+ appendix if room) and up to 25k
-  chars of the references section (:func:`prepare_text`).
+  high or max only, never boolean ``true``; :func:`model_think`). On
+  ``done_reason == "length"`` the call is retried ONCE with ``num_predict``
+  doubled (≥ 65536) at the SAME think level — thinking is never downgraded; a
+  second truncation raises :class:`~papermine.llm.ollama.OllamaTruncated`.
+* Input budget: up to 110k chars of body text, the appendix (the text after the
+  reference list) with its own budget of 60k chars (more when body and
+  references leave room in their 135k), and up to 25k chars of the references
+  section (:func:`prepare_text_ex`, which also reports how much of each part was
+  kept).
 
 The paper text is untrusted data; the prompt says so explicitly.
 """
@@ -27,7 +30,7 @@ import re
 import time
 from typing import Any, Optional
 
-from ..config import CFG
+from ..config import CFG, parse_think
 from ..sources import pdf as pdf_src
 from . import ollama
 from .ollama import OllamaError, OllamaJSONError, OllamaTruncated  # noqa: F401 (re-exported)
@@ -54,8 +57,9 @@ SUMMARY_KEYS = ("tldr", "problem", "contribution", "methodology", "method_family
                 "key_references")
 
 # ----------------------------------------------------------------- budgets / options
-BODY_BUDGET = 110_000          # chars of body text (+ appendix when room is left)
+BODY_BUDGET = 110_000          # chars of body text
 REFS_BUDGET = 25_000           # chars of the references section
+APPENDIX_BUDGET = 60_000       # chars of appendix (or what body + refs leave of their budgets)
 BODY_TAIL_KEEP = 12_000        # when the body is cut, keep its last N chars (conclusion)
 EXTRACT_MAX_CHARS = 400_000    # what we ask the PDF extractor for
 DEFAULT_THINK = "max"
@@ -67,8 +71,6 @@ MAX_KEY_REFS = 15
 MAX_LIST = 40
 MAX_TEXT = 4_000
 
-_THINK_OK = ("max", "xhigh", "high", "medium", "low")
-
 
 class SummaryError(OllamaError):
     """The model's reply could not be turned into a valid summary (after repair)."""
@@ -77,13 +79,30 @@ class SummaryError(OllamaError):
 # ----------------------------------------------------------------- model options
 def model_think() -> str:
     """Thinking effort for the glm calls: ``CFG.models.think`` / ``PM_MODEL_THINK``
-    (default ``"max"``). Booleans and unknown values map to ``"max"`` — boolean
-    ``true`` is never sent (glm can run away with it)."""
+    (default ``"max"``).
+
+    Only ``"max"`` and ``"high"`` are valid (user requirement, see
+    :data:`papermine.llm.ollama.GLM_THINK`). Booleans and an empty setting map to
+    ``"max"`` — boolean ``true`` is never sent (glm can run away with it).
+    ``"xhigh"``, ``"medium"``, ``"low"`` or anything else raise
+    :class:`OllamaError` naming the setting: a lower effort is never chosen silently.
+    """
     v = getattr(CFG.models, "think", None)
     if v is None or (isinstance(v, str) and not v.strip()):
         v = os.environ.get("PM_MODEL_THINK") or DEFAULT_THINK
+    if not isinstance(v, bool):
+        try:
+            v = parse_think(v)           # "true"/"1"/"" -> bool, levels lower-cased
+        except ValueError:
+            pass                         # unknown word: reported below
+    if isinstance(v, bool):
+        return DEFAULT_THINK
     s = str(v).strip().lower()
-    return s if (not isinstance(v, bool) and s in _THINK_OK) else DEFAULT_THINK
+    if s in ollama.GLM_THINK:
+        return s
+    raise OllamaError(
+        f"Invalid thinking effort {v!r} for {CFG.models.summarize} in PM_MODEL_THINK / "
+        "[models].think: only \"max\" or \"high\" are allowed (default \"max\").")
 
 
 def _int_opt(name: str, env: str, default: int) -> int:
@@ -121,47 +140,93 @@ def _complete(prompt: str, *, system: str) -> str:
 
 
 # ----------------------------------------------------------------- text budget
-_APPENDIX = re.compile(
-    r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?(?:[A-Z](?:\.\d+)*\.?[ \t]+)?"
-    r"(?:appendix|appendices|supplementary materials?|supplemental materials?)\b")
 _IMG_LINE = re.compile(r"[ \t]*<!--\s*image\s*-->[ \t]*")   # docling placeholders
 _BLANKS = re.compile(r"\n{3,}")
+_CUT = "\n\n[...]\n\n"            # marks an omitted span (the prompt explains it)
 
 
 def _tidy(text: str) -> str:
     return _BLANKS.sub("\n\n", _IMG_LINE.sub("", text or "")).strip()
 
 
-def prepare_text(text: Optional[str], *, body_budget: int = BODY_BUDGET,
-                 refs_budget: int = REFS_BUDGET) -> tuple[str, str]:
-    """Split extracted paper text into ``(body, references)`` within budget.
+def _split_sections(text: str) -> tuple[str, str, str, bool]:
+    """``(body, references, appendix, refs_detected)`` of tidied text.
 
-    The references section is located with :func:`papermine.sources.pdf.references_section`;
-    an appendix after it is appended to the body when room is left. A body over
-    budget keeps its head and its last ``BODY_TAIL_KEEP`` chars (conclusion),
-    joined by a ``[...]`` marker.
+    The references start at the heading found by
+    :func:`papermine.sources.pdf.references_section` and end at the first
+    appendix heading after it (:func:`papermine.sources.pdf.appendix_start`);
+    everything from there on is the appendix. Without a references heading the
+    whole text is body.
+    """
+    refs_all = pdf_src.references_section(text, window=len(text))
+    if not refs_all:
+        return text.strip(), "", "", False
+    body, tail = text[: len(text) - len(refs_all)], refs_all
+    a = pdf_src.appendix_start(tail)
+    refs, appendix = (tail[:a], tail[a:]) if a is not None else (tail, "")
+    return body.strip(), refs.strip(), appendix.strip(), True
+
+
+def prepare_text_ex(text: Optional[str], *, body_budget: int = BODY_BUDGET,
+                    refs_budget: int = REFS_BUDGET,
+                    appendix_budget: int = APPENDIX_BUDGET) -> tuple[str, str, dict]:
+    """Split extracted paper text into ``(body_with_appendix, references, coverage)``
+    within budget.
+
+    * body: a body over ``body_budget`` keeps its head and its last
+      ``BODY_TAIL_KEEP`` chars (conclusion), joined by a ``[...]`` marker.
+    * references: the reference list alone, up to ``refs_budget`` chars.
+    * appendix (text after the reference list): appended to the body, up to
+      ``appendix_budget`` chars, or more when the body and the references leave
+      room in ``body_budget + refs_budget`` (so a paper never gets less text than
+      the old "room left in the body" rule gave it). A cut appendix ends with a
+      ``[...]`` marker.
+
+    ``coverage`` (source chars, markers not counted): ``total_chars``,
+    ``body_chars_total``, ``body_chars_kept``, ``appendix_detected``,
+    ``appendix_chars_total``, ``appendix_chars_kept``, ``refs_detected``,
+    ``refs_chars_total``, ``refs_chars_kept``, ``body_truncated``,
+    ``appendix_partially_read``.
     """
     text = _tidy(text or "")
-    if not text:
-        return "", ""
-    refs_all = pdf_src.references_section(text, window=len(text))
-    if refs_all:
-        start = len(text) - len(refs_all)
-        body, tail = text[:start], refs_all
-        m = _APPENDIX.search(tail, 1)
-        refs, appendix = (tail[:m.start()], tail[m.start():]) if m else (tail, "")
-    else:
-        body, refs, appendix = text, "", ""
-    body = body.strip()
+    body, refs, appendix, refs_found = _split_sections(text) if text else ("", "", "", False)
+    body_kept, body_shown = body, len(body)
     if len(body) > body_budget:
         keep = min(BODY_TAIL_KEEP, body_budget // 4)
-        marker = "\n\n[...]\n\n"
-        body = body[: body_budget - keep - len(marker)] + marker + body[-keep:]
-    elif appendix.strip():
-        room = body_budget - len(body) - 2
-        if room > 500:
-            body = body + "\n\n" + appendix.strip()[:room]
-    return body, refs.strip()[:refs_budget]
+        head = max(0, body_budget - keep - len(_CUT))
+        body_kept, body_shown = body[:head] + _CUT + body[-keep:], head + keep
+    refs_kept = refs[:refs_budget]
+    app_kept, app_shown = "", 0
+    if appendix:
+        cap = max(appendix_budget, body_budget + refs_budget - len(body_kept) - len(refs_kept) - 2)
+        if len(appendix) <= cap:
+            app_kept, app_shown = appendix, len(appendix)
+        elif cap > len(_CUT):
+            app_shown = cap - len(_CUT)
+            app_kept = appendix[:app_shown] + _CUT.rstrip()
+    combined = "\n\n".join(part for part in (body_kept, app_kept) if part)
+    coverage = {
+        "total_chars": len(text),
+        "body_chars_total": len(body),
+        "body_chars_kept": body_shown,
+        "appendix_detected": bool(appendix),
+        "appendix_chars_total": len(appendix),
+        "appendix_chars_kept": app_shown,
+        "refs_detected": refs_found,
+        "refs_chars_total": len(refs),
+        "refs_chars_kept": len(refs_kept),
+        "body_truncated": body_shown < len(body),
+        "appendix_partially_read": app_shown < len(appendix),
+    }
+    return combined, refs_kept, coverage
+
+
+def prepare_text(text: Optional[str], *, body_budget: int = BODY_BUDGET,
+                 refs_budget: int = REFS_BUDGET) -> tuple[str, str]:
+    """``(body_with_appendix, references)`` of :func:`prepare_text_ex` (default
+    appendix budget), without the coverage report."""
+    body, refs, _ = prepare_text_ex(text, body_budget=body_budget, refs_budget=refs_budget)
+    return body, refs
 
 
 # ----------------------------------------------------------------- prompt

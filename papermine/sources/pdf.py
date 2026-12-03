@@ -10,6 +10,7 @@ paper's id (filesystem-safe) so re-runs are idempotent.
 
 from __future__ import annotations
 
+import bisect
 import http.client
 import os
 import re
@@ -217,8 +218,11 @@ def extract_text(path: Path, *, max_chars: int = _MAX_CHARS) -> Optional[str]:
 # capital letter (body-text mentions like "...see related work" are lowercase).
 _NUM = (r"(?:#{1,6}[ \t]*)?(?:\*\*)?"
         r"(?:(?:\d+(?:\.\d+)*|(?-i:[A-Z])(?:\.\d+)*|(?-i:[IVXLC]+))\.?[ \t]+)?")
+# LREC splits its bibliography into "Bibliographical References" and "Language
+# Resource References" (datasets/tools); both are reference lists.
 _REF_HEADING = re.compile(
-    rf"(?im)^[ \t]*{_NUM}(references|bibliography|reference list|works cited|literature cited)"
+    rf"(?im)^[ \t]*{_NUM}(references|bibliography|reference list|works cited|literature cited"
+    r"|bibliographical references|language resource references)"
     r"[ \t]*:?(?:\*\*)?[ \t]*$")
 # pypdf sometimes glues the heading to the first entry: "References Alice Smith, ..."
 _REF_INLINE = re.compile(r"(?m)^[ \t]*(?:\d+\.?[ \t]+)?(?:References|REFERENCES)[ \t]+(?=[A-Z\[(])")
@@ -246,7 +250,12 @@ def _pick(starts: list[int], n: int, *, min_frac: float) -> Optional[int]:
 def references_section(text: str, *, window: int = 16_000) -> str:
     """The References/Bibliography section (up to ``window`` chars), found by a
     heading *line* (not a substring like "preferences"). Returns '' when no
-    heading is found (e.g. the bibliography was cut off by extraction limits)."""
+    heading is found (e.g. the bibliography was cut off by extraction limits).
+
+    LREC's two lists ("Bibliographical References", then "Language Resource
+    References") are both recognised; the slice starts at the first, so it
+    holds both. Whatever follows the list (an appendix) is included too: use
+    :func:`appendix_start` to find where the list ends."""
     if not text:
         return ""
     n = len(text)
@@ -274,3 +283,147 @@ def related_work_section(text: str, *, window: int = 12_000) -> str:
             start = max(0, starts[0] - 200)
             return text[start: start + window]
     return text[:window]
+
+
+# --------------------------------------------------------------------------- appendix
+# The reference list ends at the first appendix heading after it. Precision comes
+# first: a missed appendix only leaves text in the (budgeted) references, a false
+# split cuts the reference list. Two kinds of heading lines count:
+#   1. "Appendix" / "Supplementary" in any form, optionally lettered or numbered,
+#      followed by at most a short heading: "Appendix", "A Appendix", "APPENDIX",
+#      "A PPENDIX" (pypdf small caps), "Appendix B: Prompts", "Appendices",
+#      "B Supplementary: Experimental design", "Supplementary Material".
+#   2. a lettered heading: "A Detailed Implementation", "A.1 Hyperparameters",
+#      "B. Prompt Template", docling "## A Details", small caps "A L IMIT GEN Data",
+#      whose title looks like a heading (short, capitalised first word, no year,
+#      venue word or sentence break). Reference lines often start with the article
+#      "A" ("A Survey of ..."), so without a markdown "#" (docling marks headings) the
+#      line must be "A" or "A.1" and the text after it must not read like a reference
+#      list (entry markers "2020.", "Proceedings", "arXiv", "preprint", "pages 12"):
+#      at most one marker in the next 1000 chars when one of the next few lettered
+#      headings continues the numbering (A -> A.1 / B, A.1 -> A.2 / B), none in the
+#      next 2000 chars for a single-section appendix. Measured on 311 PDFs: real
+#      appendix headings are followed by 0-1 markers, title-cased reference lines
+#      that pass the title test by 4-12.
+# A bare year-like number may be part of a heading of either kind ("Results on the
+# 2024 split", "Scaling to 2048 tokens", "ICLR 2025"; not "2020." / "(2020)" /
+# ", 2020" as reference lists write years), and so may a URL or a venue word after
+# "Appendix A:" ("Code (https://...)"). Such a line counts only when the next 1000
+# chars hold at most one marker (a non-markdown lettered line must pass its usual
+# check anyway).
+_APPX_KEYWORD = re.compile(
+    r"(?m)^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?"
+    r"(?:(?:[A-Z]|\d{1,2}|[IVX]{1,4})(?:\.\d{1,2})*\.?[ \t]+)?"
+    r"(?:Appendix|Appendices|APPENDIX|APPENDICES|A[ \t]PPENDIX|A[ \t]PPENDICES"
+    r"|Supplementa(?:ry|l)|SUPPLEMENTA(?:RY|L)|S[ \t]UPPLEMENTA(?:RY|L))\b"
+    r"(?P<rest>[^\n]{0,90})$")
+_APPX_LETTER = re.compile(
+    r"(?m)^[ \t]*(?P<md>#{1,6}[ \t]*)?(?:\*\*)?(?P<letter>[A-Z])(?P<sub>(?:\.\d{1,2}){0,3})\.?"
+    r"[ \t]+(?P<title>[^\n]{1,90}?)(?:\*\*)?[ \t]*$")
+# Year, venue and citation words: a line holding one is a reference entry.
+_REF_WORDS = re.compile(
+    r"(?:19|20)\d\d|arXiv|[Pp]reprint|Proceedings|\bpages\b|\bpp\.|\bdoi\b|https?:|www\.|"
+    r"\bet al\b|\bIn: |Conference|Journal|Association for|Transactions|CoRR|\b[Vv]ol\.|"
+    r"\bPress\b|\bURL\b")
+# A year as reference lists write it: "2020." / "2021a," / "(2020)" / ", 2020".
+_REF_YEAR = re.compile(r"[(\[,;][ \t]*(?:19|20)\d\d(?!\d)|(?<!\d)(?:19|20)\d\d[a-z]?[.,;:)\]]")
+_YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
+# What still marks a line after "Appendix A:" as a reference entry when years,
+# URLs and venue words are allowed.
+_REF_LINE = re.compile(r"(?:19|20)\d\d[a-z]?\.|arXiv|[Pp]reprint|Proceedings|\bpages\b|\bpp\.|"
+                       r"\bdoi\b|\bet al\b|\bIn: |\b[Vv]ol\.")
+# First title word: capitalised ("Detailed", "LLM", "RankGPT", "GPT-4") or pypdf's
+# split small caps ("L IMIT"); never a lone initial ("B. Smith").
+_TITLE_START = re.compile(r"[A-Z][A-Za-z0-9]*[A-Za-z0-9]|[A-Z][ \t][A-Z]{2,}")
+_SENTENCE_BREAK = re.compile(r"\.\s")
+_LOOKAHEAD = 3          # lettered headings checked for the continuation of "A" / "A.1"
+# Reference-entry markers: "Smith. 2020." / "2021a.", venues, preprints, page ranges.
+# Narrow on purpose: appendix prose cites as "(Smith et al., 2020)", which is not counted.
+_REF_ENTRY = re.compile(r"(?:19|20)\d\d[a-z]?\.|Proceedings|arXiv|[Pp]reprint|\bpages \d")
+
+
+def _ref_markers(text: str) -> int:
+    return len(_REF_ENTRY.findall(text))
+
+
+def _without_bare_years(t: str) -> str:
+    """``t`` without its year-like numbers, unless one is written as in a reference list."""
+    return t if _REF_YEAR.search(t) else _YEAR.sub(" ", t)
+
+
+def _heading_title(title: str, *, years: bool = False) -> bool:
+    """True when ``title`` reads like an appendix heading, not a reference line.
+    ``years``: allow a bare year-like number ("Results on the 2024 split")."""
+    t = title.strip().rstrip("*").strip()
+    return (0 < len(t) <= 80 and len(t.split()) <= 12
+            and t[-1] not in ".;-–—"          # hyphenated / sentence-final: wrapped text
+            and t.count(",") <= 2             # author lists are comma-heavy
+            and not _REF_WORDS.search(_without_bare_years(t) if years else t)
+            and not _SENTENCE_BREAK.search(t)
+            and bool(_TITLE_START.match(t))
+            and re.search(r"[A-Za-z]{3}", t) is not None)   # not a table row "A B C D"
+
+
+def _keyword_rest(rest: str) -> str:
+    """What may follow "Appendix"/"Supplementary" on a heading line: ``"yes"``,
+    ``"check"`` (a year, URL or venue word: a heading only if no reference list
+    follows) or ``"no"``."""
+    r = rest.strip()
+    # A lowercase word is prose ("Appendix shows ..."), except "Supplementary material".
+    if r[:1].islower() and re.match(r"materials?\b|information\b", r) is None:
+        return "no"
+    if not _REF_WORDS.search(r):
+        return "yes"
+    return "no" if _REF_LINE.search(r) or _REF_YEAR.search(r) else "check"
+
+
+def _continues(first_sub: str, letter: str, sub: str) -> bool:
+    """Does lettered heading ``letter+sub`` continue an appendix opened by ``A+first_sub``?"""
+    if letter == "B":
+        return sub in ("", ".1")
+    if letter == "A":
+        return sub == ".1" if first_sub == "" else sub in (".2", ".1.1")
+    return False
+
+
+def appendix_start(text: str, pos: int = 1) -> Optional[int]:
+    """Offset of the first appendix heading line in ``text`` at or after ``pos``,
+    or None.
+
+    Meant for the region that starts at the references heading
+    (:func:`references_section` with a large window); ``pos=1`` skips that
+    heading. See the comment above for which lines count as appendix headings.
+    """
+    if not text:
+        return None
+
+    def no_refs_follow(end: int) -> bool:
+        return _ref_markers(text[end: end + 1000]) <= 1
+
+    found: list[tuple[int, int, str, str, str]] = []   # (start, end, kind, letter, sub)
+    for m in _APPX_KEYWORD.finditer(text, pos):
+        rest = _keyword_rest(m.group("rest"))
+        if rest == "yes" or (rest == "check" and no_refs_follow(m.end())):
+            found.append((m.start(), m.end(), "keyword", "", ""))
+            break                                          # the first one is enough
+    for m in _APPX_LETTER.finditer(text, pos):
+        title, kind = m.group("title"), "markdown" if m.group("md") else "letter"
+        if _heading_title(title) or (_heading_title(title, years=True)
+                                     and (kind == "letter" or no_refs_follow(m.end()))):
+            found.append((m.start(), m.end(), kind, m.group("letter"), m.group("sub")))
+    found.sort()
+    lettered = [f for f in found if f[2] != "keyword"]
+    lettered_starts = [f[0] for f in lettered]
+    for start, end, kind, letter, sub in found:
+        if kind != "letter":
+            return start
+        if letter != "A" or sub not in ("", ".1"):
+            continue
+        i = bisect.bisect_right(lettered_starts, start)
+        later = lettered[i: i + _LOOKAHEAD]
+        numbered = any(_continues(sub, f[3], f[4]) for f in later)
+        if numbered and _ref_markers(text[end: end + 1000]) <= 1:
+            return start
+        if not numbered and _ref_markers(text[end: end + 2000]) == 0:
+            return start                                   # single-section appendix
+    return None

@@ -11,6 +11,12 @@ Environment overrides (an env var that is *set*, even to ``""``, wins over TOML)
     PM_MODEL_SUMMARIZE  PM_MODEL_SCREEN
     PM_STORAGE_ROOT  PM_CONTACT  OPENALEX_API_KEY  S2_API_KEY  PM_PDF_BACKEND
     PM_MAX_DEPTH  PM_FAN_OUT  PM_MAX_PAPERS  PM_CONFIG (path of the TOML to load)
+    PM_LIVE_HUB  PM_LIVE_TOKEN  PM_LIVE_THINK  PM_LIVE_BATCH_SIZE
+    PM_LIVE_TITLE_BATCH_SIZE  PM_LIVE_ABSTRACT_CHARS  PM_LIVE_HEAD_FRACTION
+    PM_LIVE_RANDOM_EVERY  PM_LIVE_QUICK_BATCHES  PM_LIVE_POLL_MS_MIN  PM_LIVE_POLL_MS_MAX
+
+``[live]`` configures live topic search (``papermine/live``, docs/live-search.md).
+``runner_token`` is a secret: keep it in config.local.toml or PM_LIVE_TOKEN only.
 
 ``OLLAMA_HOST`` is deliberately NOT read: it is the ollama CLI/daemon's own
 variable (often a LAN box over plain http) and must never receive the cloud key.
@@ -100,6 +106,28 @@ def parse_think(v: Any) -> bool | str:
     )
 
 
+_LIVE_THINK = ("high", "max")
+
+
+def parse_live_think(v: Any) -> str:
+    """Think level for live search: only ``"high"`` or ``"max"`` (user requirement).
+
+    Booleans and lower levels raise ValueError: live scoring must never run with
+    less thinking, and boolean thinking can run away on glm.
+    """
+    s = v.strip().lower() if isinstance(v, str) else None
+    if s in _LIVE_THINK:
+        return s
+    raise ValueError(f"Invalid [live].think {v!r}: use \"max\" or \"high\" "
+                     "([live].think / PM_LIVE_THINK).")
+
+
+def _float(v: Any, default: float) -> float:
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return default
+    return float(v)
+
+
 def _fan_out(v: Any) -> list[int]:
     if v is None:
         return [6, 4, 3, 2]
@@ -138,6 +166,39 @@ class ModelsCfg:
 
 
 @dataclass(frozen=True)
+class LiveCfg:
+    """Live topic search (docs/live-search.md §3)."""
+    hub_url: str = ""             # Worker origin the runner polls, e.g. https://x.workers.dev
+    # secret bearer for /live-runner/*; repr=False keeps it out of logs and tracebacks
+    runner_token: str = dataclasses.field(default="", repr=False)
+    think: str = "max"            # glm thinking for drafts and scoring: "max" | "high" only
+    batch_size: int = 60          # papers per abstract batch
+    title_batch_size: int = 120   # papers per title-only batch
+    abstract_chars: int = 700     # abstract excerpt per paper in the scoring prompt
+    head_fraction: float = 0.5    # share of each batch taken from the head of the read order
+    random_every: int = 10        # every N-th abstract batch is fully random (0 = never)
+    quick_batches: int = 12       # batches a quick search reads before it stops
+    poll_ms_min: int = 1000       # runner poll interval clamp
+    poll_ms_max: int = 30000
+
+    def __post_init__(self) -> None:
+        # Fail at load time with the key name, not hours later inside a search.
+        parse_live_think(self.think)
+        checks = (("batch_size", self.batch_size >= 1),
+                  ("title_batch_size", self.title_batch_size >= 1),
+                  ("abstract_chars", self.abstract_chars >= 50),
+                  ("head_fraction", 0.0 <= self.head_fraction <= 1.0),
+                  ("random_every", self.random_every >= 0),
+                  ("quick_batches", self.quick_batches >= 1),
+                  ("poll_ms_min", self.poll_ms_min >= 100),
+                  ("poll_ms_max", self.poll_ms_max >= self.poll_ms_min))
+        bad = [name for name, ok in checks if not ok]
+        if bad:
+            raise ValueError(f"Invalid [live] setting(s): {', '.join(bad)} "
+                             "(see config.example.toml).")
+
+
+@dataclass(frozen=True)
 class Cfg:
     ollama: OllamaCfg
     models: ModelsCfg
@@ -155,6 +216,7 @@ class Cfg:
     fan_out: list[int]          # related works to expand per depth level
     max_papers: int             # global cap per `pm add` run
     config_file: Optional[Path] = None   # the TOML actually loaded (None = defaults only)
+    live: LiveCfg = dataclasses.field(default_factory=LiveCfg)
 
     @property
     def user_agent(self) -> str:
@@ -197,6 +259,26 @@ def load() -> Cfg:
         num_predict=_int(get("models", "num_predict", "PM_MODEL_NUM_PREDICT", None), 32000),
         num_ctx=_int(get("models", "num_ctx", "PM_MODEL_NUM_CTX", None), 131072),
     )
+    d = LiveCfg()
+    live_think = get("live", "think", "PM_LIVE_THINK", None)   # false/0 must raise, not default
+    live = LiveCfg(
+        hub_url=str(get("live", "hub_url", "PM_LIVE_HUB", "") or "").strip().rstrip("/"),
+        runner_token=str(get("live", "runner_token", "PM_LIVE_TOKEN", "") or "").strip(),
+        think=parse_live_think(d.think if live_think in (None, "") else live_think),
+        batch_size=_int(get("live", "batch_size", "PM_LIVE_BATCH_SIZE", None), d.batch_size),
+        title_batch_size=_int(get("live", "title_batch_size", "PM_LIVE_TITLE_BATCH_SIZE", None),
+                              d.title_batch_size),
+        abstract_chars=_int(get("live", "abstract_chars", "PM_LIVE_ABSTRACT_CHARS", None),
+                            d.abstract_chars),
+        head_fraction=_float(get("live", "head_fraction", "PM_LIVE_HEAD_FRACTION", None),
+                             d.head_fraction),
+        random_every=_int(get("live", "random_every", "PM_LIVE_RANDOM_EVERY", None),
+                          d.random_every),
+        quick_batches=_int(get("live", "quick_batches", "PM_LIVE_QUICK_BATCHES", None),
+                           d.quick_batches),
+        poll_ms_min=_int(get("live", "poll_ms_min", "PM_LIVE_POLL_MS_MIN", None), d.poll_ms_min),
+        poll_ms_max=_int(get("live", "poll_ms_max", "PM_LIVE_POLL_MS_MAX", None), d.poll_ms_max),
+    )
     root_raw = get("storage", "root", "PM_STORAGE_ROOT", "")
     root = Path(str(root_raw)).expanduser() if root_raw else _default_root()
     fan_env = os.environ.get("PM_FAN_OUT")
@@ -218,6 +300,7 @@ def load() -> Cfg:
         fan_out=_fan_out(fan_raw),
         max_papers=_int(get("recursion", "max_papers", "PM_MAX_PAPERS", None), 40),
         config_file=path,
+        live=live,
     )
 
 
