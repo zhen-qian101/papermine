@@ -13,8 +13,12 @@
    is fetched (``filter=openalex:W1|W2…``, ≤ 50 per call) only for referenced
    OpenAlex works with in-degree ≥ 2 — KB papers already have theirs.
 3. **Key references**: each summary's ``key_references`` titles are matched to
-   fetched works (normalised-title similarity ≥ 0.85) and stored with
+   fetched works (normalised-title similarity ≥ 0.85; one work per paper, the
+   closest title wins) and stored with
    ``add_ref(source='llm', is_key=True, intent, stance, note='key_ref:<title>')``.
+   Each run replaces the processed papers' earlier links, so the stats
+   ``key_ref_links`` (distinct paper → work links) and ``key_refs_named`` are
+   totals for those papers, not counts of new links.
 
 OpenAlex cost (keyless: $0.10/day shared per IP; list/filter $0.0001, search
 $0.001): one list call per 50 DOIs or 50 works, one ``title.search`` filter per
@@ -466,12 +470,14 @@ class _TitleIndex:
                 if len(tok) >= 4:
                     self.by_tok[tok].add(i)
 
-    def best(self, title: str, year: Optional[int], *, min_sim: float) -> Optional[dict]:
+    def best(self, title: str, year: Optional[int], *,
+             min_sim: float) -> Optional[tuple[dict, float]]:
+        """``(work, similarity)`` of the closest title (1.0 = exact), or None."""
         nt = norm_title(title)
         if not nt:
             return None
         if self.exact.get(nt):
-            return sorted(self.exact[nt], key=lambda w: w["key"])[0]
+            return sorted(self.exact[nt], key=lambda w: w["key"])[0], 1.0
         toks = [t for t in set(nt.split()) if len(t) >= 4]
         hits = Counter(i for t in toks for i in self.by_tok.get(t, ()))
         need = min(2, len(toks))
@@ -491,7 +497,7 @@ class _TitleIndex:
                 continue
             if sim > best_sim:          # works are key-ordered: ties keep the first
                 best, best_sim = w, sim
-        return best if best_sim >= min_sim else None
+        return (best, best_sim) if best is not None and best_sim >= min_sim else None
 
 
 def _reset_key_refs(conn, pid: str) -> None:
@@ -502,40 +508,55 @@ def _reset_key_refs(conn, pid: str) -> None:
                  "WHERE src = ? AND note LIKE 'key_ref:%'", (pid,))
 
 
-def map_key_references(conn, pids: Iterable[str]) -> int:
-    """Phase 3: link summary key_references to fetched works (replacing the
-    paper's previous links). Returns the number of links."""
+def map_key_references(conn, pids: Iterable[str]) -> dict[str, int]:
+    """Phase 3: link summary key_references to fetched works, replacing each
+    paper's previous links.
+
+    A paper links a work at most once: when several of its key references
+    match the same work (e.g. "SemEval-2025 Task 3: Mu-SHROOM …" and
+    "SemEval-2024 Task 6: SHROOM …" both near one work's title), the closest
+    title keeps the link (exact beats fuzzy; a tie keeps the first listed).
+
+    Returns totals over ``pids`` (not just what changed): ``papers`` with a
+    summary, key references ``named`` in them, and distinct paper → work
+    ``links`` now stored."""
     works = [dict(r) for r in conn.execute(
         "SELECT key, title, year, paper_id FROM works WHERE title IS NOT NULL AND title != '' "
         "ORDER BY key")]
     global_idx = _TitleIndex(works)
     by_key = {w["key"]: w for w in works}
-    n = 0
+    out = {"papers": 0, "named": 0, "links": 0}
     for pid in pids:
         summ = db.get_summary_v2(conn, pid)
         if summ is None:
             continue
+        out["papers"] += 1
         _reset_key_refs(conn, pid)
-        krefs = (summ.get("data") or {}).get("key_references") or []
+        krefs = [kr for kr in (summ.get("data") or {}).get("key_references") or []
+                 if isinstance(kr, dict) and kr.get("title")]
+        out["named"] += len(krefs)
         if not krefs:
             conn.commit()
             continue
         own = [by_key[r["dst"]] for r in db.refs_of(conn, pid) if r["dst"] in by_key]
         own_idx = _TitleIndex(own)
+        chosen: dict[str, tuple[float, dict]] = {}     # work key -> (similarity, key reference)
         for kr in krefs:
-            if not isinstance(kr, dict) or not kr.get("title"):
-                continue
             year = kr.get("year") if isinstance(kr.get("year"), int) else None
-            w = own_idx.best(kr["title"], None, min_sim=KEYREF_MIN_SIM) or \
+            hit = own_idx.best(kr["title"], None, min_sim=KEYREF_MIN_SIM) or \
                 global_idx.best(kr["title"], year, min_sim=KEYREF_MIN_SIM)
-            if not w or w.get("paper_id") == pid:
+            if not hit or hit[0].get("paper_id") == pid:
                 continue
-            db.add_ref(conn, pid, w["key"], source="llm", is_key=True,
+            w, sim = hit
+            if w["key"] not in chosen or sim > chosen[w["key"]][0]:
+                chosen[w["key"]] = (sim, kr)
+        for key, (_, kr) in chosen.items():
+            db.add_ref(conn, pid, key, source="llm", is_key=True,
                        intent=kr.get("intent"), stance=kr.get("stance"),
                        note="key_ref:" + norm_title(kr["title"]))
-            n += 1
+        out["links"] += len(chosen)
         conn.commit()
-    return n
+    return out
 
 
 # ----------------------------------------------------------------- core works
@@ -615,7 +636,12 @@ def cite(topic: str, *, min_score: int = 2, ids: Optional[Iterable[str]] = None,
             _fetch_metadata(ctx, need, kb_titles)
 
         # phase 3: LLM key references -> works
-        ctx.stats["key_ref_links"] = map_key_references(conn, sorted(core_sel))
+        kr = map_key_references(conn, sorted(core_sel))
+        ctx.stats["key_ref_links"] = kr["links"]
+        ctx.stats["key_refs_named"] = kr["named"]
+        say(f"  key references: {kr['links']} of {kr['named']} named in {kr['papers']} "
+            f"summar{'y' if kr['papers'] == 1 else 'ies'} are linked to a work "
+            "(a total for these papers, not new links: each run replaces their earlier links)")
         core = core_works(conn, degree_set)
         ctx.stats["core_works"] = len(core)
         ctx.stats["seconds"] = round(time.monotonic() - t0, 1)

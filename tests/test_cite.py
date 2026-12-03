@@ -225,7 +225,7 @@ def test_key_reference_mapping(world, oa, no_s2):
     assert not refs["W2"]["is_key"]
     b = {r["dst"]: r for r in db.refs_of(world, "acl:B")}
     assert b["W5"]["source"] == "llm" and b["W5"]["is_key"]
-    assert stats["key_ref_links"] == 3
+    assert stats["key_ref_links"] == 3 and stats["key_refs_named"] == 4
     # W3 (in-degree 2) is now core because it is a key reference
     assert "W3" in [w["key"] for w in cite.core_works(world, {"acl:A", "acl:B", "acl:C", "iclr:D"})]
     # a new summary replaces the old links (no stale key flags / LLM-only refs)
@@ -241,6 +241,44 @@ def test_key_reference_mapping(world, oa, no_s2):
     assert refs["W2"]["is_key"] and not refs["W1"]["is_key"] and refs["W1"]["note"] is None
     assert not refs["W3"]["is_key"] and refs["W3"]["source"] == "openalex"
     assert "W5" not in {r["dst"] for r in db.refs_of(world, "acl:B")}
+
+
+@pytest.mark.parametrize("exact_first", [True, False])
+def test_key_references_link_a_work_once_per_paper(world, oa, no_s2, exact_first):
+    # The real case: "SemEval-2025 Task 3: Mu-SHROOM ..." fuzzy-matched the
+    # SemEval-2024 SHROOM work that the next key reference names exactly. That
+    # counted 2 links for 1 stored row and let the later title's note win.
+    exact = {"title": "SciFact: Fact or Fiction - Verifying Scientific Claims", "year": 2020,
+             "why": "dataset", "intent": "uses_dataset", "stance": "neutral"}
+    near = {"title": "SciFact-Open: Fact or Fiction - Verifying Scientific Claims", "year": 2021,
+            "why": "follow-up", "intent": "extends_method", "stance": "supports"}
+    krefs = [exact, near] if exact_first else [near, exact]
+    db.set_summary_v2(world, "acl:A", model="glm-5.3-flash", level="fulltext", source_chars=1,
+                      data={"key_references": krefs})
+    world.commit()
+    msgs: list[str] = []
+    stats = cite.cite(TOPIC, log=msgs.append)
+    w1 = {r["dst"]: r for r in db.refs_of(world, "acl:A")}["W1"]
+    assert w1["is_key"] and w1["note"] == "key_ref:scifact fact or fiction verifying scientific claims"
+    assert (w1["intent"], w1["stance"]) == ("uses_dataset", "neutral")
+    stored = world.execute("SELECT count(*) FROM refs WHERE is_key = 1").fetchone()[0]
+    assert stats["key_ref_links"] == stored == 1
+    assert stats["key_refs_named"] == 2
+    assert ("  key references: 1 of 2 named in 1 summary are linked to a work (a total for "
+            "these papers, not new links: each run replaces their earlier links)") in msgs
+
+
+def test_key_reference_counts_are_totals_not_new_links(world, oa, no_s2):
+    db.set_summary_v2(world, "acl:A", model="glm-5.3-flash", level="fulltext", source_chars=1,
+                      data={"key_references": [
+                          {"title": "FEVER: a large-scale dataset for Fact Extraction and "
+                                    "VERification", "intent": "uses_dataset"},
+                          {"title": "Unrelated Work About Graphs"}, "not a dict", {"why": "no title"}]})
+    world.commit()
+    first = cite.cite(TOPIC, log=lambda m: None)
+    again = cite.cite(TOPIC, log=lambda m: None)       # nothing new, same totals
+    assert (first["key_ref_links"], first["key_refs_named"]) == (1, 2)
+    assert (again["key_ref_links"], again["key_refs_named"]) == (1, 2)
 
 
 def test_rerun_is_cheap(world, oa, no_s2):
