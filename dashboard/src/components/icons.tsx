@@ -41,3 +41,6 @@ export const IconChevronRight = (p: P) => <Svg {...p}><path d="m6 3.5 4.5 4.5L6 
 export const IconExpand = (p: P) => <Svg {...p}><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" /></Svg>;
 export const IconWarning = (p: P) => <Svg {...p}><path d="M8 2.2 14.5 13.5h-13z" /><path d="M8 6.5v3.2M8 11.6v.01" /></Svg>;
 export const IconChip = (p: P) => <Svg {...p}><rect x="4" y="4" width="8" height="8" rx="1.2" /><path d="M6 1.8V4M10 1.8V4M6 12v2.2M10 12v2.2M1.8 6H4M1.8 10H4M12 6h2.2M12 10h2.2" /></Svg>;
+export const IconFile = (p: P) => <Svg {...p}><path d="M9.5 1.8H4.5a1 1 0 0 0-1 1v10.4a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V4.8z" /><path d="M9.5 1.8v3h3M5.8 8.2h4.4M5.8 10.8h3" /></Svg>;
+export const IconLock = (p: P) => <Svg {...p}><rect x="3" y="7" width="10" height="7" rx="1.2" /><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2" /></Svg>;
+export const IconUnlock = (p: P) => <Svg {...p}><rect x="3" y="7" width="10" height="7" rx="1.2" /><path d="M5.2 7V5a2.8 2.8 0 0 1 5.4-1" /></Svg>;

@@ -7,6 +7,7 @@ import { usePaperSelection } from "../lib/urlState.ts";
 import type { Paper } from "../types.ts";
 import { VariantChip, VenueChip } from "./Chips.tsx";
 import { PinButton } from "./Layout.tsx";
+import { PdfChip } from "./PrivatePdf.tsx";
 import { ScoreBadge } from "./ScoreBadge.tsx";
 
 export interface PaperCardProps {
@@ -30,7 +31,8 @@ export function PaperCard({ paper: p, compact = false, maxVariants = 3, footer, 
         <span aria-hidden="true" className="h-3 w-px bg-line" />
         <VenueChip venueKey={p.venue_key} label={p.venue} tier={p.tier} className="h-5" />
         {p.pub_date ? <span className="tnum hidden sm:inline">{fmtDate(p.pub_date)}</span> : null}
-        <span className="ml-auto -mr-2 -mt-1 opacity-60 group-hover:opacity-100 focus-within:opacity-100">
+        <PdfChip pdfKey={p.pdf_key} className="ml-auto h-5" />
+        <span className={cx(!p.pdf_key && "ml-auto", "-mr-2 -mt-1 opacity-60 group-hover:opacity-100 focus-within:opacity-100")}>
           <PinButton id={p.id} />
         </span>
       </div>

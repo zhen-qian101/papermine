@@ -159,9 +159,15 @@ and no custom domain. The dashboard Worker
 ([dashboard/worker/](dashboard/worker/)) serves `/pdf/<key>` from the bucket only when the
 request carries a valid Cloudflare Access token for the PDF application. The Worker checks
 the token's signature, issuer, audience and expiry itself, so preview URLs and a removed or
-misconfigured Access app fail closed. A paper's page shows "PDF (private copy)" when its
-PDF is in the bucket. Other visitors are sent to the Access sign-in page and can still use
-the links to the source.
+misconfigured Access app fail closed.
+
+In the dashboard, **Sign in for PDFs** (top bar, and the "Private PDFs" panel at the
+bottom of the sidebar) goes through `/pdf/login`, which Access protects, and comes back to
+the same page. The panel shows who is signed in (from `/pdf/whoami`) and has a sign-out
+link (`/cdn-cgi/access/logout`). Papers with a copy in the bucket get an **Open PDF**
+button on their page and a PDF chip on cards and in the Library's PDF column. Opening a
+PDF while signed out goes through the same Access sign-in. Other visitors cannot get past
+that page and can still use the links to the source.
 
 Setup (once):
 

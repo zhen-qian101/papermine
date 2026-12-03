@@ -1,7 +1,7 @@
 // Library table columns: TanStack column defs plus display metadata (width,
 // alignment, first sort direction, picker label, default visibility).
 import { createColumnHelper, type ColumnDef } from "@tanstack/react-table";
-import { ScoreBadge, VariantChip } from "../../components/index.ts";
+import { PdfChip, ScoreBadge, VariantChip } from "../../components/index.ts";
 import { agreement, type KB } from "../../data/index.ts";
 import { fmtAuthors, fmtDate } from "../../lib/format.ts";
 import { label, METHOD_FAMILY_LABEL, ROLE_LABEL, TIER_LABEL } from "../../lib/labels.ts";
@@ -24,6 +24,7 @@ export const COLS: ColMeta[] = [
   { id: "select", label: "Select", width: 36, firstDesc: false, sortable: false, hideable: false, defaultVisible: true },
   { id: "score", label: "Score", width: 64, firstDesc: true, sortable: true, hideable: false, defaultVisible: true },
   { id: "title", label: "Title", width: 340, firstDesc: false, sortable: true, hideable: false, defaultVisible: true },
+  { id: "pdf", label: "PDF", width: 72, firstDesc: true, sortable: true, hideable: true, defaultVisible: true },
   { id: "venue", label: "Venue", width: 150, firstDesc: false, sortable: true, hideable: true, defaultVisible: true },
   { id: "date", label: "Published", width: 104, firstDesc: true, sortable: true, hideable: true, defaultVisible: true },
   { id: "year", label: "Year", width: 64, align: "right", firstDesc: true, sortable: true, hideable: true, defaultVisible: false },
@@ -70,6 +71,10 @@ export function buildColumns(kb: KB): ColumnDef<Paper, any>[] {
       cell: (c) => <ScoreBadge score={c.getValue() as number} variant="number" judge={c.row.original.judgment.judge} />,
     }),
     ch.accessor((p) => p.title, { id: "title", sortingFn: "text", cell: () => null /* rendered by the table (needs links) */ }),
+    ch.accessor((p) => (p.pdf_key ? 1 : undefined), {
+      id: "pdf", sortingFn: "basic", sortUndefined: "last",
+      cell: (c) => (c.row.original.pdf_key ? <PdfChip pdfKey={c.row.original.pdf_key} /> : <span className="text-ink-3" title="No private copy">—</span>),
+    }),
     ch.accessor((p) => venueLabel(p), {
       id: "venue", sortingFn: "text",
       cell: (c) => {

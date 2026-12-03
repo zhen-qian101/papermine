@@ -5,6 +5,7 @@ import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 import { normalizeTeamDomain, verifyAccess } from "./access.ts";
 import { handle } from "./index.ts";
 import { pdfKeyFromPath, rangeBounds } from "./pdf.ts";
+import { safeReturnPath } from "./session.ts";
 
 const TEAM = "https://team.cloudflareaccess.com";
 const AUD = "aud-tag-123";
@@ -186,4 +187,40 @@ test("verifyAccess returns the signed-in email", async () => {
     ok: true,
     email: "owner@example.com",
   });
+});
+
+test("/pdf/login sends a signed-in visitor back to a same-origin path", async () => {
+  const auth = { "Cf-Access-Jwt-Assertion": await token() };
+  const base = "https://dash.example.workers.dev/pdf/login";
+  let r = await get(`${base}?return=${encodeURIComponent("/library?score=3#top")}`, auth);
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get("Location"), "/library?score=3#top");
+  assert.equal(r.headers.get("Cache-Control"), "no-store");
+  for (const ret of ["https://evil.example.com/", "//evil.example.com/x", "/\\evil.example.com", "javascript:alert(1)", "/pdf/login?return=/x", ""]) {
+    r = await get(`${base}?return=${encodeURIComponent(ret)}`, auth);
+    assert.equal(r.headers.get("Location"), "/", ret);
+  }
+  r = await get(base, auth);
+  assert.equal(r.headers.get("Location"), "/");
+  // still behind the JWT check
+  assert.equal((await get(base)).status, 403);
+});
+
+test("/pdf/whoami reports the signed-in email and is never cached", async () => {
+  const r = await get("https://dash.example.workers.dev/pdf/whoami", { "Cf-Access-Jwt-Assertion": await token() });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("Content-Type"), "application/json; charset=utf-8");
+  assert.equal(r.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await r.json(), { email: "owner@example.com" });
+  assert.equal((await get("https://dash.example.workers.dev/pdf/whoami")).status, 403);
+  assert.equal((await get("https://dash.example.workers.dev/pdf/whoami", { "Cf-Access-Jwt-Assertion": await token() }, env({ ACCESS_AUD: "" }).e)).status, 503);
+});
+
+test("safeReturnPath", () => {
+  const o = "https://dash.example.workers.dev";
+  assert.equal(safeReturnPath("/paper/acl%3A1?sel=x", o), "/paper/acl%3A1?sel=x");
+  assert.equal(safeReturnPath("/pdf/a.pdf", o), "/pdf/a.pdf");
+  for (const bad of [null, "", "library", "//x.io", "/\\x.io", "/a\nb", "https://dash.example.workers.dev/", "/pdf/login"]) {
+    assert.equal(safeReturnPath(bad, o), "/", String(bad));
+  }
 });

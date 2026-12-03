@@ -5,10 +5,13 @@ on scientific claim verification, how relevant each one is, what it builds on, w
 datasets and methods it uses, and what changed since your last visit.
 
 It is a Vite + React single-page app. Everything it shows comes from the JSON snapshot in
-`public/data/`; the browser makes no other network requests. It is hosted on Cloudflare
+`public/data/`; apart from the same-origin sign-in check (`/pdf/whoami`) the browser makes
+no other network requests. It is hosted on Cloudflare
 Workers Static Assets. A small Worker ([worker/](worker/)) runs only for `/pdf/*`: it
 serves PDFs from the private R2 bucket `papermine-pdfs` to visitors with a valid
-Cloudflare Access token (see "Private PDFs" in the [top-level README](../README.md#private-pdfs)).
+Cloudflare Access token, plus `/pdf/login` (sign in, then back to a same-origin path) and
+`/pdf/whoami` (the signed-in e-mail, used for the sign-in status). See "Private PDFs" in
+the [top-level README](../README.md#private-pdfs).
 
 ## Requirements
 

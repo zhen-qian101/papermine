@@ -134,10 +134,13 @@ export function privatePdfUrl(key: string | null | undefined): string | null {
 }
 
 /** Links for a paper, in display order, already sanitised. */
-export function paperLinks(p: Pick<Paper, "url" | "pdf_url" | "pdf_key" | "doi" | "arxiv" | "openreview">): { label: string; href: string }[] {
+export function paperLinks(
+  p: Pick<Paper, "url" | "pdf_url" | "pdf_key" | "doi" | "arxiv" | "openreview">,
+  { privateCopy = true }: { privateCopy?: boolean } = {},
+): { label: string; href: string }[] {
   const out: { label: string; href: string }[] = [];
   const add = (label: string, href: string | null) => { if (href && !out.some((l) => l.href === href)) out.push({ label, href }); };
-  add("PDF (private copy)", privatePdfUrl(p.pdf_key));
+  if (privateCopy) add("PDF (private copy)", privatePdfUrl(p.pdf_key));
   add("Paper page", safeUrl(p.url));
   add("PDF at source", safeUrl(p.pdf_url));
   add("DOI", doiUrl(p.doi));

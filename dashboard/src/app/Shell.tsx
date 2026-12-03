@@ -3,6 +3,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, ScrollRestoration, useLoaderData, useLocation, useNavigation } from "react-router";
 import { PaperDrawerHost } from "../components/PaperDrawerHost.tsx";
+import { PdfAccountPanel, PdfSignInButton } from "../components/PrivatePdf.tsx";
 import { IconClose, IconKeyboard, IconMenu, IconMoon, IconSearch, IconSun, IconSystem, IconWarning } from "../components/icons.tsx";
 import { DataProvider, useData, type KB } from "../data/index.ts";
 import { cx } from "../lib/cx.ts";
@@ -155,6 +156,7 @@ function Sidebar() {
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4 pt-3">
         <NavList />
       </div>
+      <PdfAccountPanel className="shrink-0 border-t border-line px-4 py-3" />
       <div className="shrink-0 border-t border-line px-4 py-3 text-xs text-ink-3">
         <p>Data as of</p>
         <p className="tnum font-medium text-ink-2">{fmtDateTime(kb.meta.generated_at)}</p>
@@ -167,6 +169,7 @@ function MobileMenu() {
   return (
     <div id="mobile-menu" className="border-b border-line bg-canvas px-2 pb-2 pt-3 lg:hidden">
       <NavList dense />
+      <PdfAccountPanel className="mx-2.5 mb-2 border-t border-line pt-3" />
     </div>
   );
 }
@@ -191,6 +194,7 @@ function TopBar({ onSearch, onHelp, menuOpen, onMenu }: { onSearch: () => void; 
         <span className="hidden shrink-0 gap-0.5 sm:flex"><span className="kbd">{isMac ? "⌘" : "Ctrl"}</span><span className="kbd">K</span></span>
       </button>
       <div className="flex items-center gap-1 lg:ml-auto">
+        <PdfSignInButton />
         <ThemeToggle />
         <button type="button" className="btn btn-ghost btn-icon hidden sm:inline-flex" onClick={onHelp} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
           <IconKeyboard />

@@ -5,7 +5,7 @@
 // similar papers), and where the data came from (provenance).
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { AIProvenance, ExternalLink, IconCopy, PinButton, ScoreBadge, VenueChip } from "../../components/index.ts";
+import { AIProvenance, ExternalLink, IconCopy, PdfButton, PinButton, ScoreBadge, VenueChip } from "../../components/index.ts";
 import { useData } from "../../data/index.ts";
 import { cx } from "../../lib/cx.ts";
 import { copyText, toBibtexEntry } from "../../lib/export.ts";
@@ -54,7 +54,8 @@ function Detail({ paper: p, mode }: PaperDetailProps) {
   const similar = useMemo(() => similarPapers(kb, p, 6), [kb, p]);
   const hood = useMemo(() => neighborhood(kb, p, 24), [kb, p]);
   const s = p.summary;
-  const links = paperLinks(p);
+  // the private copy gets its own button; these are the public sources
+  const links = paperLinks(p, { privateCopy: false });
   const H = mode === "page" ? "h1" : "h2";
 
   // a new paper opened inside the drawer starts at the top
@@ -90,6 +91,7 @@ function Detail({ paper: p, mode }: PaperDetailProps) {
           {links.length ? links.map((l) => <ExternalLink key={l.href} href={l.href}>{l.label}</ExternalLink>) : <span className="text-xs text-ink-3">No outbound links in the data.</span>}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
+          <PdfButton pdfKey={p.pdf_key} />
           <CopyBibtex p={p} />
           {similar.length ? (
             <Link className="btn" to={compareHref([p.id, ...similar.slice(0, 2).map((h) => h.paper.id)])} title="Compare side by side with the two most similar papers">Compare with similar</Link>

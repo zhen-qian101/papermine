@@ -130,9 +130,9 @@ export default function About() {
 
       <Section id="provenance" title="Sources, licences and privacy">
         <ul className="grid max-w-[72ch] list-disc gap-2 pl-5 text-[0.8125rem] leading-relaxed text-ink-2 marker:text-ink-3">
-          <li>PDFs are not hosted here. Every paper links to its page at the venue, its DOI, arXiv or OpenReview entry.</li>
+          <li>PDFs are not public here. Papers with a private copy show an <span className="font-medium text-ink">Open PDF</span> button (and a PDF chip in lists); it opens only after signing in through Cloudflare Access with <span className="font-medium text-ink">Sign in for PDFs</span> at the top of the page. Every paper also links to its public page at the venue, its DOI, arXiv or OpenReview entry.</li>
           <li>Titles, authors and abstracts come from the venues' public proceedings and remain under their original licences. Summaries and judgments are generated descriptions of those papers.</li>
-          <li>This site makes no requests to other servers and sets no cookies. Your theme, pinned papers and last-visit time are kept in your browser's local storage and never leave it.</li>
+          <li>This site makes no requests to other servers and sets no cookies of its own; signing in for the PDFs sets Cloudflare Access's session cookie. Your theme, pinned papers and last-visit time are kept in your browser's local storage and never leave it.</li>
         </ul>
         <h3 className="mb-2 mt-6 text-sm font-semibold">Download the data</h3>
         <p className="mb-2 max-w-[72ch] text-[0.8125rem] text-ink-2">The whole site is built from these files. They follow a versioned schema (currently {m.schema}).</p>
