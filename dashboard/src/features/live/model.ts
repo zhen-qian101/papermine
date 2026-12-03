@@ -18,16 +18,18 @@ export * from "./summary.ts";
 export const CORPUS_PAPERS = 57_899;
 /**
  * Typical seconds per batch at 1 glm slot, think=max, before a search has its own rate.
- * glm writes out only the relevant papers, so a batch costs about 6 s plus about 2.4 s
- * per relevant paper (measured 2026-12-03): 5–6 s for a narrow topic, ~20 s for a broad one.
+ * glm writes out only the relevant papers, so a batch costs a few seconds plus about
+ * 1–2.4 s per relevant paper: about 1–13 s in the tail, 60–200 s for a head batch with
+ * 15–26 relevant papers (measured 2026-12-03 and, with the recall-first prompt, 2026-12-04).
  */
 export const PRIOR_BATCH_S = 15;
 /**
  * Full screening at 1 slot, think=max. Measured 2026-12-03 on a narrow topic: 865 batches
- * in about 1.6 h of glm time (median 4.9 s per batch). A broad topic (~5,000 relevant
- * papers) is estimated at 4.5–5 h from the same batch-time model.
+ * in about 1.6 h of glm time (median 4.9 s per batch). The recall-first prompt (2026-12-04)
+ * scores adjacent work 1, so more papers are written out: mid-tail batches went from 3–8 s
+ * to 9–13 s, far-tail ones are unchanged. Estimates: about 2–2.5 h narrow, 5.5–7 h broad.
  */
-export const FULL_SWEEP_TEXT = "about 1.5–5 h";
+export const FULL_SWEEP_TEXT = "about 2–7 h";
 /** Batches in a full sweep of the corpus (60 abstracts or 120 titles per batch). */
 export const FULL_SWEEP_BATCHES = 865;
 /** The hub accepts 1-50 papers per digest request. */

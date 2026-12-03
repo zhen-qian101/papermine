@@ -151,8 +151,8 @@ shown as unread, never as irrelevant. Design and API:
 
 | Mode | What glm reads | Time |
 |---|---|---|
-| **Quick search** (default) | the spec is accepted automatically; glm reads the first `[live].quick_batches` batches (~780 papers, likeliest first) | ~8–15 min |
-| **Full screening** | you review and edit the spec first; glm reads every paper (titles only where there is no abstract) | ~1.5 h (narrow topic, measured) to ~5 h (broad, estimated) |
+| **Quick search** (default) | the spec is accepted automatically; glm reads the first `[live].quick_batches` batches (~780 papers, likeliest first) | ~10–25 min |
+| **Full screening** | you review and edit the spec first; glm reads every paper (titles only where there is no abstract) | ~2–2.5 h (narrow topic) to ~5.5–7 h (broad), estimated from measured batch times |
 
 Scores are recall first: glm gives 3 or 2 only when a paper meets the spec's guard, and 1
 to adjacent work (the same task on other content or in another domain, another task on

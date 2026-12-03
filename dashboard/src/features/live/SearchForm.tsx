@@ -88,7 +88,7 @@ export function SearchForm({ onSubmit, disabledReason, initial = null }: {
         </a>
       </div>
       <div id={hintId} className="mt-3 grid gap-1.5 text-xs text-ink-2 md:grid-cols-2">
-        <p><span className="font-medium text-ink">Quick search</span>{enter("quick")}: keyword matches at once, then glm drafts a topic spec and reads the ~780 likeliest papers, about 8–15 minutes. Unread papers stay unjudged; you can continue to the full screening later.</p>
+        <p><span className="font-medium text-ink">Quick search</span>{enter("quick")}: keyword matches at once, then glm drafts a topic spec and reads the ~780 likeliest papers, about 10–25 minutes. Unread papers stay unjudged; you can continue to the full screening later.</p>
         <p><span className="font-medium text-ink">Full screening</span>{enter("full")}: glm reads all {fmtInt(CORPUS_PAPERS)} papers, {FULL_SWEEP_TEXT} at 1 glm slot. You review and edit the topic spec before it starts.</p>
       </div>
       {initial ? <p className="mt-2 text-xs text-ink-2">Filled in from an earlier search ({MODE_LABEL[initial.mode]}). Check the words, then start it.</p> : null}
