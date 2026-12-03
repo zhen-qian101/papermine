@@ -124,6 +124,13 @@ OpenAlex (DOI batches first, then exact-title match, with Semantic Scholar as a 
 stores its references, and marks **core works**: works cited by at least 3 relevant
 papers, or by 2 when a summary names them as a key reference.
 
+The key references named in each summary are matched to fetched works by title. A paper
+links a given work at most once; when several of its key references match the same
+work, the closest title wins. Each run replaces the processed papers' earlier key links,
+so its counts are totals for those papers, not new links: `key references: L of N named
+in P summaries are linked to a work` (stats `key_ref_links` and `key_refs_named`). A run
+made while `pm summarize` is still writing counts only the summaries written so far.
+
 ### 6. Dashboard
 
 `pm dashboard` ([pipeline/export_dashboard.py](papermine/pipeline/export_dashboard.py))
@@ -146,6 +153,13 @@ shown as unread, never as irrelevant. Design and API:
 |---|---|---|
 | **Quick search** (default) | the spec is accepted automatically; glm reads the first `[live].quick_batches` batches (~780 papers, likeliest first) | ~8–15 min |
 | **Full screening** | you review and edit the spec first; glm reads every paper (titles only where there is no abstract) | ~1.5 h (narrow topic, measured) to ~5 h (broad, estimated) |
+
+Scores are recall first: glm gives 3 or 2 only when a paper meets the spec's guard, and 1
+to adjacent work (the same task on other content or in another domain, another task on
+the same object of study, or a general method tested on the topic's datasets), so that
+it still shows. This rule dates from 2026-12-04 and the times above were measured before
+it, so expect more score-1 results and somewhat longer runs. The rules and one measured
+evaluation are in [docs/live-search.md](docs/live-search.md) §3.
 
 A finished quick search can **continue to the full screening** without reading any paper
 twice. Ticked papers can get an 8-aspect **digest** from their PDF (`pm digest` locally).
@@ -173,6 +187,19 @@ One runner database can serve several hubs, for example the deployed dashboard a
 `wrangler dev`. Each search remembers the hub it came from. When a hub's storage is reset
 (a wiped `wrangler dev` state), the runner notices it (the hub's `hub_id` changes), stops
 only that hub's unfinished searches and then receives every command of the reset hub.
+
+The other way round, when the runner's database is lost or replaced, the runner reports
+the hub's unfinished searches it has no record of as lost, about one poll after it starts.
+Such a search shows as failed with "The runner lost this search" and keeps its results.
+It cannot be resumed; **Search again** fills in a new search with the same words and mode.
+
+Only one runner database should poll a hub. A second one (another machine, or a test run
+with a scratch storage root) would report the first one's unfinished searches lost. Point
+test runners at a local `wrangler dev`, never at the deployed dashboard.
+
+Controls (pause, stop, resume) reach the runner in a few seconds while the Live page is
+open, within about 5 s while the runner works on a search, and up to 15 s when it is idle.
+A batch glm is already reading finishes first.
 
 **One-time setup** (by the Cloudflare account owner):
 

@@ -209,7 +209,7 @@ test("runner routes: 503 without the secret, 401 on a wrong token, 200 with the 
   assert.equal(r.status, 200);
   assertApiHeaders(r.headers, "runner 200");
   assert.match(r.json.hub_id, /^[0-9a-f-]{36}$/);
-  assert.deepEqual(r.json, { commands: [], poll_ms: 15000, max_cmd_id: 0, hub_id: r.json.hub_id });
+  assert.deepEqual(r.json, { commands: [], poll_ms: 15000, max_cmd_id: 0, hub_id: r.json.hub_id, open_ids: [] });
   r = await poll(env, { ...runner(), "Content-Type": "text/plain" });
   assert.equal(r.status, 415);
   r = await poll(env, runner(), "GET");

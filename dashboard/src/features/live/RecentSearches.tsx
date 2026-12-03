@@ -6,7 +6,7 @@ import { EmptyState } from "../../components/Layout.tsx";
 import { fmtInt, plural } from "../../lib/format.ts";
 import { fmtAgo } from "./eta.ts";
 import { useNow } from "./hooks.ts";
-import { liveHref, MODE_LABEL, pctDone, relevantCount, summaryLabel } from "./model.ts";
+import { liveHref, MODE_LABEL, pctDone, relevantCount, summaryError, summaryLabel } from "./model.ts";
 import { StatusChip } from "./ui.tsx";
 
 export function RecentSearches({ searches, loading }: { searches: readonly SearchSummary[]; loading: boolean }) {
@@ -21,6 +21,7 @@ export function RecentSearches({ searches, loading }: { searches: readonly Searc
       {searches.map((s) => {
         const p = s.progress;
         const label = summaryLabel(s);
+        const error = summaryError(s);
         return (
           <li key={s.id} className="border-b border-line last:border-0">
             <Link to={liveHref(s.id)} className="grid gap-x-4 gap-y-1 px-4 py-3 hover:bg-subtle sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -28,7 +29,7 @@ export function RecentSearches({ searches, loading }: { searches: readonly Searc
                 <span className="block truncate text-[0.875rem] font-medium text-ink">{label}</span>
                 <span className="block truncate text-xs text-ink-2">
                   {label !== s.query ? <>“{s.query}” · </> : null}{MODE_LABEL[s.mode]} · started {fmtAgo(s.created, now)}
-                  {s.error ? <span className="text-danger"> · {s.error.slice(0, 80)}</span> : null}
+                  {error ? <span className="text-danger"> · {error}</span> : null}
                 </span>
               </span>
               <span className="flex flex-wrap items-center gap-2 text-xs text-ink-2 sm:justify-end">

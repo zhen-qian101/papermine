@@ -1,9 +1,10 @@
 # Live topic search: design and API contract
 
 Status: v1 contract (2026-12-03; runner protocol updated 2026-12-04: `hub_id`,
-`ignored_ids`, runner times, re-scores without a score). Every component (Python runner,
-Worker + Durable Object, dashboard UI) is built against this file. Change it first, then
-the code.
+`ignored_ids`, runner times, re-scores without a score, `open_ids` and lost searches,
+5 s polls while the runner works; recall-first scoring rules 2026-12-04, §3). Every
+component (Python runner, Worker + Durable Object, dashboard UI) is built against this
+file. Change it first, then the code.
 
 ## 1. What the user gets
 
@@ -15,6 +16,10 @@ words and picks one of two modes:
 | **Quick search** (default, Enter) | 1. Instant keyword matches (BM25 over title + abstract), shown as *"keyword matches, not yet read by glm"*. 2. glm rewrites the query into a topic spec (variants, guard, 0–3 rubric, search phrases) — auto-accepted. 3. The corpus is re-ordered with the spec's phrases; glm reads the first `quick_batches` batches (~720–780 papers: 60 abstracts per batch, or 120 titles in a title batch; best candidates first) and scores each 0–3 with a reason. Results stream in and re-sort by glm score. | keyword list ~2–5 s; spec ~30 s; first glm scores ~1–1.5 min; quick pass ~8–10 min for a narrow topic, ~15 min for a broad one (measured 2026-12-03: head batches take 30–100 s when many papers are relevant) |
 | **Full screening** | Same spec step, but the spec is shown for **review/editing** first (it costs hours). Then glm reads **every** paper's title + abstract (titles only where no abstract exists), in the same order. | ~1.5–5 h for 57,899 papers: measured 2026-12-03 on a narrow topic, about 1.6 h of glm time (median 4.9 s per batch, because glm writes out only the relevant papers); a broad topic with ~5,000 relevant papers is estimated at 4.5–5 h (about 6 s per batch plus 2.4 s per relevant paper) |
 
+- Scores are recall first (§3, since 2026-12-04): 3 and 2 need the spec's guard; 1 is
+  adjacent or peripheral work, which may fail the guard; 0 is never shown. The times
+  above were measured before these rules. The rules give many more 1s, so runs may now
+  take longer (§3, "Expected cost").
 - A finished quick search offers **Continue to full screening**: it resumes the same
   plan, so no paper is read twice.
 - Papers glm has not read are never shown as irrelevant: they are "unread".
@@ -61,14 +66,81 @@ local machine: `pm live serve`  ──HTTPS──▶  Worker /live-runner/* (Bea
 | Module | Responsibility |
 |---|---|
 | `config` (in `papermine/config.py`, `[live]`) | `hub_url`, `runner_token`, `think` (`"max"`, only high/max allowed), `batch_size`=60, `title_batch_size`=120, `abstract_chars`=700, `head_fraction`, `random_every`=10, `quick_batches`=12, `poll_ms_min/max` |
-| `spec.py` | `draft_spec(query) -> dict` (one glm call; prompt derived from the validated prototype `round2/proto2/step1_spec_v2.py`), `normalize_spec(spec) -> dict` (validates user edits), `spec_hash(spec)` |
+| `spec.py` | `draft_spec(query) -> dict` (one glm call; prompt derived from the validated prototype `round2/proto2/step1_spec_v2.py`, with the recall-first rules below: the guard is the necessary condition for a 2 or 3, the last 2–4 variants are adjacent problems, rubric 1 names the topic's adjacent kinds of work, near misses share neither the topic's object of study nor its task), `normalize_spec(spec) -> dict` (validates user edits; fills a missing rubric level from `DEFAULT_RUBRIC`), `spec_hash(spec)` |
 | `order.py` | `keyword_search(conn, query, limit=100) -> list[PaperMeta]` (instant, BM25, raw query); `build_order(conn, spec, seed) -> (abstract_ids, title_ids)` (per-variant FTS5 queries from the spec's search phrases, fused with RRF k=60; unmatched papers appended in seeded random order; nothing dropped) |
 | `plan.py` | `make_plan(abstract_ids, title_ids, cfg, seed) -> list[Batch]` — deterministic. Mixed batches: `head_fraction` of each batch from the head of the ordered queue, the rest random from the remaining pool; every `random_every`-th batch fully random (coverage estimate); title-only batches interleaved in proportion. Each batch: `{no, kind: "mixed"\|"head"\|"random"\|"title", wave, paper_ids}`. Stored in the local DB at plan time. |
-| `score.py` | `build_prompt(spec, items, titles_only)`, `parse(spec, items, raw)`, `score_batch(spec, items, titles_only, on_split=None)`, `score_digests(spec, items)`. Prompt derived from the prototype `score2.py` (validated recall). Validation: index in range, an echoed short title prefix must match the indexed paper (else re-map by title, else drop + log), score int 0..3, variant ids accepted as `"V3"`, `"v3"`, `3`, `"3"`. A reply that is not a JSON array of paper objects raises `OllamaJSONError`: the batch fails and is retried (`[]`, "no paper qualifies", is valid). A truncated reply splits the batch in half (think unchanged); a truncated group of 5 or fewer papers is read one paper at a time, and only a single paper that still truncates fails the batch. Parts already scored are kept in memory and reused when the batch is retried, so a retry pays only for what failed. `on_split` is told of a split just before the glm call for its parts, and only for a truncation seen by this try. `score_digests` re-scores up to 8 papers from their digests in one call and returns only the papers glm scored (0..3); the engine gives the papers glm left out one more call, all of them together, then sends them with `score: null` (§6). |
+| `score.py` | `build_prompt(spec, items, titles_only)`, `parse(spec, items, raw)`, `score_batch(spec, items, titles_only, on_split=None)`, `score_digests(spec, items)`. Prompt derived from the prototype `score2.py` (validated recall), plus the recall rule (`RECALL_RULE`, below): the spec block prints `GUARD (necessary for scores 2 and 3): …`, then the rubric, `RECALL_RULE` and "Scores 2 and 3 stay strict: they need the guard." (without a guard: "Scores 2 and 3 stay strict."), then the near misses. The digest re-score prompt uses the same block. A title-only batch gives a score ≥ 1 "whenever the title plausibly fits the topic, a variant or adjacent work". Validation: index in range, an echoed short title prefix must match the indexed paper (else re-map by title, else drop + log), score int 0..3, variant ids accepted as `"V3"`, `"v3"`, `3`, `"3"`. A reply that is not a JSON array of paper objects raises `OllamaJSONError`: the batch fails and is retried (`[]`, "no paper qualifies", is valid). A truncated reply splits the batch in half (think unchanged); a truncated group of 5 or fewer papers is read one paper at a time, and only a single paper that still truncates fails the batch. Parts already scored are kept in memory and reused when the batch is retried, so a retry pays only for what failed. `on_split` is told of a split just before the glm call for its parts, and only for a truncation seen by this try. `score_digests` re-scores up to 8 papers from their digests in one call and returns only the papers glm scored (0..3); the engine gives the papers glm left out one more call, all of them together, then sends them with `score: null` (§6). |
 | `store.py` | Local tables (created on demand, own DDL, never edits `store/db.py`): `live_searches` (column `hub`: the hub URL a hub search came from, §4.2; added to an older database with `ALTER TABLE … ADD COLUMN` when the engine opens it, existing rows NULL; NULL for local searches), `live_plan`, `live_scores` (`digest_score` NULL with a `digest_why` when glm gave no usable score from the digest), `live_outbox`, `live_kv` (command cursor and `hub_id` per hub URL, runner id, pending digest uploads), `live_digest_jobs`. |
-| `engine.py` | Runs searches as resumable state machines and the digest queue (with the re-score from the digest); emits events (§6) through an `EventSink`; checks control flags between batches; priority scheduler (§5). |
-| `runner.py` | `pm live serve`: transport to the hub (poll, events, digests), threads (§5). `--dry-llm` replaces every glm call with a deterministic fake (tests/e2e only; never the default). |
+| `engine.py` | Runs searches as resumable state machines and the digest queue (with the re-score from the digest); emits events (§6) through an `EventSink`; checks control flags between batches; priority scheduler (§5); reports hub searches it has no record of as lost (`LOST_TEXT`, `report_lost`, §4.2). |
+| `runner.py` | `pm live serve`: transport to the hub (poll with `busy`, events, digests; `open_ids`, §4.2), threads (§5). `--dry-llm` replaces every glm call with a deterministic fake (tests/e2e only; never the default). |
 | CLI `papermine/commands/live.py` | `pm live serve [--hub URL] [--once] [--dry-llm]`, `pm live search "<query>" [--full] [--quick-batches N] [--resume ID] [--dry-llm]` (local run, prints progress, no hub), `pm live digest <id>...`, `pm live status`, `pm live token [--show] [--dev-vars]` (writes a new random runner token into config.local.toml, never prints it in full). |
+
+**Scoring rules (recall first, 2026-12-04).** A paper scored 0 is never shown, so the
+spec and the scoring prompt favour recall:
+- 3 (central) and 2 (substantial) stay strict: both need the guard. The guard names the
+  object of study a paper must involve.
+- 1 is adjacent or peripheral work. It may fail the guard or fit no variant. Adjacent
+  means the same task or object as researchers name it, not a loose analogy:
+  - (a) the topic's own task on other content, or in another domain, setting, modality
+    or language (when the query narrows a task with a qualifier, the same task without
+    it is adjacent, never a near miss);
+  - (b) another task on the topic's object of study (detecting, measuring, extracting,
+    generating, correcting or auditing it);
+  - (c) a general method or study whose experiments use the topic's own datasets or
+    benchmarks.
+
+  Peripheral: the topic is a minor part of the paper.
+- 0: the paper shares only vocabulary, a method family or a general capability with the
+  topic, or is a near miss. Near misses still win: listing a kind of paper there keeps
+  it at 0.
+
+`DEFAULT_RUBRIC` (used only when a spec lacks a level) now reads, for 1: "adjacent or
+peripheral: the topic's own task on other content or in another setting, another task on
+the topic's object of study, a general method evaluated on the topic's own datasets, or
+the topic as a minor part of the paper"; for 0: "shares only vocabulary, a method family
+or a general capability with the topic, or is a near miss". The Spec fields (§6), the
+reply format and its checks, and the hash of a stored spec are unchanged.
+
+Old specs: a spec stored before this change keeps its own rubric text ("1 = satisfies the
+guard", "0 = fails the guard"), but every batch scored from now on gets the new prompt,
+so one prompt holds both rules. A resumed or continued old search therefore mixes the
+two, and its later batches give more 1s. In the evaluation below, the old claim spec with
+the new prompt put 145 of 173 (84 %) curated-2 papers at ≥ 1, and every paper it scored
+≥ 2 (107) was curated ≥ 1.
+
+Why: in the claim-verification full screening of 2026-12-03, 74 papers that the curated
+set scores 2 or 3 got 0. For 64 of them the spec itself sent them to 0: its guard or
+its near misses excluded adjacent work (for example error detection in clinical text,
+or claim verification outside science).
+
+Measured, one evaluation on one topic (scientific claim verification, 2026-12-04):
+691 papers with curated labels from `kb/claim-verification/judgments.jsonl`, in 12
+abstract batches, glm-5.3-flash at think=max. "Before" is the same papers' scores from
+the full screening of 2026-12-03 (old spec, old prompt).
+
+| Papers (curated score) | Before | New spec + new prompt |
+|---|---|---|
+| curated 3 (38) at ≥ 1 | 36 (95 %) | 38 (100 %) |
+| curated 2 (173) at ≥ 1 | 101 (58 %) | 148 (86 %) |
+| curated 2 (173) at ≥ 2 | 74 (43 %) | 66 (38 %) |
+| curated 1 (120) at ≥ 1 | 6 (5 %) | 58 (48 %) |
+| curated 0 (120) at ≥ 1 / ≥ 2 | 0 / 0 | 5 / 1 |
+| never curated (240) at ≥ 1 / ≥ 2 | 0 / 0 | 2 / 0 |
+| papers at ≥ 2 that are curated ≥ 1 | 111 of 111 | 103 of 104 |
+
+- 54 of the 74 missed papers now score ≥ 1. 5 curated-2 papers dropped from ≥ 1 to 0,
+  and score 3 was given less often (36 → 28).
+- Caveats: the rules were written after studying this topic's misses, and those misses
+  are part of the 173 curated-2 papers (no held-out set). The "before" scores come from
+  the full run's batches, which held far fewer relevant papers than these. Title-only
+  batches were not evaluated.
+
+Expected cost (estimates, not measured on a full run): for the claim topic, about 1,200
+papers at ≥ 1 instead of the full run's 240; the count at ≥ 2 stays about the same
+(estimated 135; the full run had 145). On the broad topic "tool using multi-agent loop
+and harness design", one random batch flagged 9 papers instead of 5, with no more at
+≥ 2. That batch took 47 s with the new prompt against 23 s before, so expect slower
+batches and longer full screenings than the times in §1.
 
 JSON replies (`ollama._extract_json`, used by `chat_json(expected=list)` in scoring and
 re-scoring): the whole reply is tried first, then each fenced block, then the plain text.
@@ -100,12 +172,29 @@ ligatures, curly quotes and dashes, line-break hyphenation, whitespace, case).
   tolerated changes: every number in the quote must align, and a number written without
   spaces (`72.45`, `1,234`) must align whole. So a quote that cuts or changes a number
   ("an accuracy of 72" for 72.45, "1 claims" for 1,234, "Llama 3" for Llama 3.1) is
-  `missing`, also in long quotes.
+  `missing`, also in long quotes. In the spaceless comparison every number of the text
+  must be split where the quote's is, so a dropped point ("312" for 31.2, "7245" for
+  72.45) is `missing`. A quote number may not align past a number of the text it cuts
+  ("over the 1" for "over the 1,858 items in Figure 1" is `missing`).
+- Numbers by value: when a quote with a digit is `missing`, it is checked once more with
+  the numbers of quote and text written by value. A hit there is `approx`, never
+  `exact`. This accepts a thousands separator dropped or added (`1234` / `1,234`), a
+  leading zero added or dropped (`0.5` / `.5`), and trailing zeros after the decimal
+  point dropped or added (`0.50` / `0.5`, `4.00` / `4.0`). An integer and a decimal stay
+  different (`4` is a cut of `4.0`, as `72` is of `72.45`), and trailing zeros of an
+  integer count (`12,340` is not `1,234`). Dotted versions (`3.1.3`), comma lists
+  (`1,2,3`) and numbers inside words (`GPT4`, `7B`) are not rewritten. This second check
+  tolerates as many changed words as the first. A space before `%` is ignored, so
+  `12 %` and `12%` are `exact`.
 - `missing`: none of these; `empty`: no quote. The digest's `pass_rate` is
-  (exact + approx) / quotes given.
+  (exact + approx) / quotes given. Stored digests keep the states they were saved with;
+  the digest version stays `v3`.
 
-Known limits: a range `2-3` counts as two numbers, and a cut or changed number can still
-pass as `approx` when it happens to match an equal number a few words away.
+Known limits: a range `2-3` counts as two numbers. A changed number (not a cut) can
+still pass as `approx` when an equal number appears a few words away. A dropped leading
+point (`5` for `.5`) can still pass. Leaving out a number of the text (a table cell, a
+citation number) is tolerated, except when the next quote number starts with the same
+digits as the one left out (`0.81` after a dropped `0.811`): that quote is `missing`.
 
 ## 4. Worker + Durable Object (`dashboard/worker/`)
 
@@ -114,6 +203,11 @@ pass as `approx` when it happens to match an equal number a few words away.
   (SQLite-backed DOs run on the Workers Free plan). Secret `RUNNER_TOKEN` (set with
   `wrangler secret put`, never in the repo).
 - One DO instance: `env.LIVE_HUB.idFromName("hub")`.
+- The hub's own tables change through a list of migrations in `core.ts`. Each runs once,
+  in order, when the object starts; the meta row `schema` counts how many have run.
+  Migration 1 adds `searches.create_cmd` (the `cmd_id` of the search's `search.create`,
+  for `open_ids`, §4.2). Existing storage migrates in place on the first request after a
+  deploy and keeps all its rows; its searches get no `create_cmd`.
 - **Browser routes** `/api/live/*`: same Access JWT check as `/pdf/*`
   (`verifyAccess`, fail closed). Mutating requests (POST/PATCH/DELETE) also require
   `Content-Type: application/json` and a same-origin `Origin` (or
@@ -134,9 +228,9 @@ pass as `approx` when it happens to match an equal number a few words away.
 | `GET /api/live/searches/:id` | – | `{search: Search, results: Result[], keyword: PaperMeta[], keyword_total, last_seq, results_total, results_next}`: `results` is the first page (below) |
 | `GET /api/live/searches/:id/results?after=<results_next>&limit=<1..5000>` | – | `{results: Result[], results_total, results_next}`: the next page |
 | `GET /api/live/searches/:id/events?after=<seq>` | – | `{events: Event[], last_seq}` (≤500 per call) |
-| `PATCH /api/live/searches/:id/spec` | `{spec}` | `{ok}` (only in status `review`; clears the snapshot's `error`, below) |
-| `POST /api/live/searches/:id/start` | `{spec?}` | `{ok}` (review → queued) |
-| `POST /api/live/searches/:id/control` | `{action: "pause"\|"resume"\|"stop"\|"continue_full"}` | `{ok}`, or `409` when the action does not fit the status (below) |
+| `PATCH /api/live/searches/:id/spec` | `{spec}` | `{ok}` (only in status `review`; clears the snapshot's `error`, below); `409` on a lost search (below) |
+| `POST /api/live/searches/:id/start` | `{spec?}` | `{ok}` (review → queued); `409` on a lost search |
+| `POST /api/live/searches/:id/control` | `{action: "pause"\|"resume"\|"stop"\|"continue_full"}` | `{ok}`, or `409` when the action does not fit the status, or for `resume` / `continue_full` on a lost search (below) |
 | `DELETE /api/live/searches/:id` | – | `{ok}` (also stops it) |
 | `POST /api/live/digests` | `{paper_ids: string[] (1..50), search_id?: string}` | `{queued: n}` |
 | `GET /api/live/digests?ids=a,b` | – | `{items: {paper_id, status, level?, updated}[]}` |
@@ -159,10 +253,11 @@ event of done, stopped, failed or review, a finished search that runs again).
 
 **Spec edits.** A PATCH clears the snapshot's `error` (an earlier "invalid spec: …" was
 about the spec it replaces; the runner reports again if the new one cannot be used
-either), and so does a `spec` event that arrives while the search is in `review`. Known
-limit: an unusable edit followed by an edit back to the spec the runner already has, both
-saved before the runner handled the first, leaves the late error until the next edit or
-Start (the runner sends no event for an unchanged spec).
+either), and so does a `spec` event that arrives while the search is in `review`. The
+runner sends a `spec` event for every usable edit (`search.spec`), also for an edit back
+to the spec it already has (it writes nothing then). So an unusable edit followed by an
+edit back leaves no stale error. A Start with an unchanged spec sends only the `queued`
+status, which also clears the error.
 
 **Controls.** The hub answers at once with an optimistic snapshot and queues a
 `search.control` command; the runner confirms with a `status` event at its next poll.
@@ -170,9 +265,9 @@ Start (the runner sends no event for an unchanged spec).
 | action | allowed when the status is | optimistic snapshot |
 |---|---|---|
 | `pause` | queued, keyword, drafting, planning, scoring | `paused` |
-| `resume` | paused, stopped, failed (the page's Resume / Retry) | `queued`, `error` and `finished` cleared; the runner continues at the first unfinished batch |
+| `resume` | paused, stopped, failed (the page's Resume / Retry); never a lost search | `queued`, `error` and `finished` cleared; the runner continues at the first unfinished batch |
 | `stop` | anything not finished | `stopped`, `finished` set, `can_continue` false |
-| `continue_full` | `can_continue` (a finished quick search with unread batches) | mode `full`, `queued`, `finished` cleared |
+| `continue_full` | `can_continue` (a finished quick search with unread batches); never a lost search | mode `full`, `queued`, `finished` cleared |
 
 After a control (and after Start) the page re-reads the snapshot, so it shows the
 optimistic state, and shows a "requested" note until the runner answers. The hub's
@@ -186,12 +281,29 @@ perhaps just before the click) is no answer. When the re-read snapshot already h
 events after the request (its `last_seq` is past the page's `last_seq` when the request
 was sent), the page reads them once (`GET …/events?after=<that seq>`) to find the answer.
 An unanswered request is dropped after 2 min while the runner is online, never while it
-is offline. The note says the runner gets it within 15 s, usually a few seconds (15 s is
-the cold poll, §4.2: saver mode, or the first seconds after the `/live` page opens), and
-for pause and stop that a batch glm is reading for this search finishes first (usually
-under a minute, about 3 min for a batch with many relevant papers). A Resume (or
-Continue/Start) is never answered by a `paused` or `stopped` event: such an event is the
-runner's late answer to an earlier Pause or Stop.
+is offline. The note says how soon the runner gets it (§4.2 `poll_ms`): "The runner gets
+it in a few seconds while this page is open, within about 5 s while it is working on a
+search, and up to 15 s when it is idle." In saver mode (§7) it says instead: "The hub is
+saving requests today, so the runner gets it within 15 s." For pause and stop it adds
+that a batch already being read for this search finishes first (usually under a minute,
+about 3 min for a batch with many relevant papers; a runner only waiting for glm stops
+waiting at once); for resume, continue and start, that a batch or digest already being
+read finishes first. A Resume (or Continue/Start) is never answered by a `paused` or
+`stopped` event: such an event is the runner's late answer to an earlier Pause or Stop.
+
+**Lost searches** (§4.2, "Searches this runner has no record of"). A search the runner
+reported lost has `lost: true` in its snapshot and in its `GET /state` summary (the key
+is absent otherwise). Its status is `failed` and its `error` is the runner's text; its
+results and events are kept. `resume`, `continue_full`, Start and spec edits answer
+`409` "The runner no longer has this search; start a new search." and queue nothing.
+Pause and stop give their usual `409` (the search is failed). DELETE works. The page
+shows "The runner lost this search", the error, what is kept ("60 relevant papers from
+40 batches are kept.", or "No batches were read, so there are no results."), and two
+actions: **Search again** and **Delete**. It offers no Retry, Resume or Continue. Search
+again links to `/live?q=<words>&mode=<quick|full>`: the search form is filled in with
+the same words (trimmed, at most 500 characters; an unknown mode means quick), that
+mode's button is the primary (Enter) one, and nothing is created until the user starts
+it. The recent list shows "The runner lost this search" instead of the error.
 
 Browser requests carry `X-Live-Visible: 1` from a visible tab and `X-Live-Visible: 0`
 from a hidden one (`document.visibilityState`), with one exception: the header's
@@ -208,7 +320,7 @@ Responses: `Cache-Control: no-store`.
 
 | Method + path | Body | Response |
 |---|---|---|
-| `POST /live-runner/poll` | `{runner_id, version, busy, after_cmd: int, hub_id?: string}` | `{commands: Command[], poll_ms, max_cmd_id, hub_id}` |
+| `POST /live-runner/poll` | `{runner_id, version, busy, after_cmd: int, hub_id?: string}` | `{commands: Command[], poll_ms, max_cmd_id, hub_id, open_ids: string[]}` |
 | `POST /live-runner/events` | `{runner_id?, events: [{rseq?, search_id?, type, data}]}` (≤200) | `{ok, last_seq, ignored_ids: string[], ignored?, skipped?, duplicates?}` |
 | `PUT /live-runner/digests/:paper_id` | `{digest, meta}` | `{ok}` |
 
@@ -239,11 +351,19 @@ acknowledges and prunes nothing. A runner that never sends `hub_id` (one from be
 `hub_id`) therefore never acknowledges, and the hub prunes nothing for it.
 
 The other side of this rule: a runner whose database was lost (or a new one) is never
-told about searches whose `search.create` a runner already acknowledged. They stay
-unfinished on the hub until the user stops or deletes them on the page (Stop is offered
-in every unfinished status but `review`; Delete always). A stopped one is finished, so it
-no longer blocks a new search at the 50-search limit (§6). Resume on such a search only
-shows an optimistic `queued` that no runner confirms.
+sent the `search.create` of a search a runner already acknowledged. It learns of the
+hub's unfinished searches through `open_ids` instead and reports them lost ("Searches
+this runner has no record of", below).
+
+**Cursor after an empty answer.** When an answer's `commands` list is empty and its
+`max_cmd_id` is an integer above the runner's cursor, the runner stores `max_cmd_id` as
+its cursor. This is safe: the hub delivers every command above `max(after_cmd,
+acknowledged id)`, so an empty answer means every command up to `max_cmd_id` was
+handled, here or by an earlier runner database. It acknowledges nothing new. The runner
+skips this for a reset answer (below), for an answer whose `commands` is missing or holds
+anything (malformed entries included), and when `max_cmd_id` is not an integer. Without
+this rule a fresh database would keep cursor 0 until a new command arrives, and
+`open_ids` would stay `[]` for it.
 
 `max_cmd_id`: the highest `cmd_id` the hub has ever issued (0 if none). Command ids never
 restart within a hub: pruning acknowledged commands keeps the newest id as a floor in the
@@ -279,6 +399,58 @@ listed. The `ignored` count stays. The runner stops those of its unfinished sear
 came from this hub URL (error "the hub no longer has this search (deleted there)"; log
 `stopped N search(es) the hub no longer has: <ids>`), so they use no more glm.
 
+**Searches this runner has no record of.** Every poll answer carries `open_ids`: the ids
+of the hub's searches that are not done, stopped or failed and whose `search.create`
+`cmd_id` (`create_cmd`, §4) is at or below the request's `after_cmd`. Oldest first, at
+most 200. It is `[]` unless the poll carries this hub's own `hub_id`. Searches made
+before the hub kept `create_cmd` are never listed. The runner should have every listed
+search.
+
+For each id in `open_ids` with no `live_searches` row (of any hub, or local), the runner
+sends one `status` event `{status: "failed", error: LOST_TEXT, lost: true}` (no
+`started` or `finished`; the hub stamps `finished`). It sends the same event when a
+`search.control` (any action), `search.start` or `search.spec` names a search it does
+not have. A `search.delete` of an unknown search stays a silent no-op. `LOST_TEXT`
+(`papermine.live.engine.LOST_TEXT`; the hub's fallback `LOST_ERROR` is the same text):
+
+> The runner on your computer has no record of this search (its database was reset or
+> replaced). Results so far are kept; start a new search to read the rest.
+
+- Only `pm live serve` sends it; a local `pm live search` never does.
+- At most once per search id per process. After a restart it can be sent once more if
+  the hub still lists the search as unfinished.
+- Not while the runner's outbox still holds events of that search (for example the
+  final status of a search it pruned, not yet delivered). It is retried on a later poll
+  or command.
+- `open_ids` is read only from an answer handled as usual: never from one discarded as a
+  hub reset, and not after a command of that answer failed (the next poll repeats it).
+  The runner takes at most 200 ids and only strings of `[A-Za-z0-9_-]{1,64}`. An answer
+  without `open_ids` (an older hub) counts as `[]`.
+- Log lines: `the hub shows N unfinished search(es) this runner has no record of (its
+  database was reset or replaced?); marked lost: <ids>` and `<id>: <command> for a search
+  this runner has no record of; reported it lost to the hub`.
+
+On its first poll, a runner with a fresh database handles the commands no runner has
+acknowledged, stores the hub's `hub_id` and moves its cursor to `max_cmd_id`. `open_ids`
+is `[]` in that answer, because the poll carried no `hub_id`. The second poll reports the
+lost searches, about one poll (≤ 15 s) after `pm live serve` starts. `pm live serve
+--once` needs two runs. A replaced database that already has this hub's `hub_id` can
+report some of them on its first poll.
+
+The hub checks `data.lost` on a status event: a boolean when present; anything else,
+`null` included, is a 400 for the whole call. `lost: true` marks the search lost:
+snapshot `lost: true` (persisted), status `failed` whatever `data.status` says, `error`
+= `data.error` or `LOST_ERROR`, `finished` set as for any failed status. Results and the
+event log are kept. Resume, Continue, Start and spec edits then answer `409` (§4.1). A
+later status event for that search without `lost` removes the mark and is applied as
+usual: only a runner that has the search sends one (its old database came back).
+
+Known limit, **one runner database per hub**: two runner databases polling one hub (two
+machines, or a test run with a scratch storage root pointed at the deployed hub) report
+each other's unfinished searches lost within about one poll. The hub then refuses Resume
+and Start on them, and only a status event from the runner that has the search clears
+the mark. Point test runners at a local `wrangler dev`.
+
 **One runner database, several hubs.** A runner database may serve several hubs (the
 deployed one and a local `wrangler dev`). Each search created through a hub records it
 (`live_searches.hub`: the hub URL as `[live].hub_url` / `--hub` gives it, without a
@@ -303,17 +475,32 @@ runner then halves the chunk and drops the bad event, which only leaves a gap in
 `runner_id`, are stored without the check (older runners).
 
 `poll_ms`: 1500 while hot (the answer carries commands, or a visible browser request or
-any browser mutation in the last 120 s, §4.1), else 15000. Past the soft daily request
-limit (§7) a watching browser no longer makes it hot; commands still do. The runner learns
-of a new command only at its next poll, so a command can wait up to 15 s while the runner
-polls cold (saver mode, or the first seconds after the `/live` page opens). The runner
-clamps to `[poll_ms_min, poll_ms_max]`. The runner is **online** when it polled in the
-last 45 s.
+any browser mutation in the last 120 s, §4.1). Otherwise 5000 (`POLL_BUSY_MS`) when the
+poll says `busy: true`, else 15000. Past the soft daily request limit (§7, saver mode) a
+watching browser no longer makes it hot and `busy` is ignored (15000); commands still
+make it 1500. The runner learns of a new command only at its next poll. So a control
+reaches it in a few seconds while a visible `/live` page keeps the hub hot, within about
+5 s while it works on a search, and up to 15 s when it is idle or in saver mode. The hub
+sees an open page at once, but the runner learns of it only at its next poll, so the
+first control after the page opens can take that long. The runner clamps to
+`[poll_ms_min, poll_ms_max]` (1000–30000 ms by default). The runner is **online** when
+it polled in the last 45 s.
+
+`busy` (poll request): true while a glm unit runs (also while it waits for the shared glm
+slot) or glm work is queued: a search in `drafting`, an open digest job or a ready
+re-score, or a pending batch of a `scoring` search. The runner checks its local database
+at each poll, so `busy` also holds on the first poll after a restart and between two
+units. It is false when no such work is queued (for example when the only searches are
+in `review`, `paused`, `done`, `stopped` or `failed`), while the runner is stopping, and
+always with `--once`. A search
+only in `keyword`, `queued` or `planning` does not count by itself: those steps follow a
+user action, so the hub is hot anyway.
 
 ## 5. Runner threads and scheduling
 
-- **Transport thread:** polls, hands commands to the engine, flushes the event outbox
-  (`live_outbox`, so events survive network errors and restarts), uploads digests (the
+- **Transport thread:** polls (with `busy`, §4.2), hands commands to the engine, reports
+  the hub's searches it has no record of as lost (`open_ids`, §4.2), flushes the event
+  outbox (`live_outbox`, so events survive network errors and restarts), uploads digests (the
   upload is queued in the same local transaction that marks the digest done; a digest
   the hub refuses is reported as `digest_status` `failed`). A local database error
   (e.g. "database is locked" past the 30 s busy timeout) is retried with a backoff,
@@ -331,8 +518,8 @@ last 45 s.
   "5 consecutive batch failures; last: <reason>" (3 failed spec drafts:
   "spec draft failed 3x: <reason>"); a batch that succeeds resets the count. The
   dashboard's **Retry** button (control `resume`, which the hub accepts for `failed`
-  and `stopped`) continues it at the first unfinished batch with a fresh count, so
-  nothing already read is read again. A batch or draft that fails after the user paused
+  and `stopped`, but not for a lost search, §4.2) continues it at the first unfinished
+  batch with a fresh count, so nothing already read is read again. A batch or draft that fails after the user paused
   or stopped the search keeps the user's status.
 - Restart: on start the runner reloads unfinished searches from `live_searches` +
   `live_plan` and continues at the first unfinished batch. A plan or digest whose last
@@ -356,6 +543,9 @@ last 45 s.
   (status `stopped`, the reason as the error, local results kept), so it uses no more
   glm. Searches of another hub, local ones and those with no recorded hub are left
   alone.
+- The other way round, a search the hub shows as unfinished but this runner has no
+  record of (`open_ids`, or a control, start or spec edit naming it), §4.2: the runner
+  reports it lost once, and the hub marks it failed and lost.
 
 ## 6. Data shapes (shared by Python and TypeScript)
 
@@ -383,7 +573,12 @@ interface Search { id: string; query: string; mode: Mode; status: Status; spec: 
   progress: Progress | null; error: string | null; can_continue: boolean;
   created: string; updated: string;
   started: string | null  /* the first planning/scoring status (below) */;
-  finished: string | null /* done/stopped/failed; null while it can still run */; }
+  finished: string | null /* done/stopped/failed; null while it can still run */;
+  lost?: boolean /* true only on a search the runner has no record of (§4.2); else absent */; }
+
+type SearchSummary /* GET /state */ = Pick<Search, "id" | "query" | "mode" | "status"
+  | "progress" | "can_continue" | "created" | "updated" | "error" | "lost">
+  & { label: string | null };
 
 interface Result { paper: PaperMeta; score: 1 | 2 | 3; variants: string[]; why: string;
   batch_no: number; input: "abstract" | "title";
@@ -397,7 +592,7 @@ Event types (`data`):
 
 | type | data |
 |---|---|
-| `status` | `{status, message?, error?, started?, finished?}` (`started` / `finished`: the search's own times, below) |
+| `status` | `{status, message?, error?, started?, finished?, lost?}` (`started` / `finished`: the search's own times, below; `lost`: boolean, `true` from a runner with no record of the search, §4.2) |
 | `keyword_results` | `{papers: PaperMeta[], total_matches}` |
 | `spec` | `{spec, seconds}` |
 | `plan` | `{total_batches, total_papers, quick_batches, title_batches, random_batches, head_fraction, seed}` |
@@ -461,14 +656,21 @@ replaces the optimistic time of a Stop) and cleared when the search runs again (
 
 ## 7. Free-plan budget (Workers Free + SQLite DO)
 
-- Requests: runner cold polling 15 s ≈ 5.8k/day; hot 1.5 s (≈ 2.4k/hour) only while a
-  visible `/live` page asked something in the last 2 min, or commands are waiting. A
-  hidden tab keeps polling slowly but sends `X-Live-Visible: 0`, and so does the header's
-  `/state` poll on other pages (every 30 s, 120 s hidden, and only while a search is
-  running, paused or in review). So neither a forgotten background tab (that was ~58k
-  runner requests/day) nor a visible tab on another page keeps the runner hot. The cost:
-  a control sent in the first seconds after the `/live` page opens can wait up to 15 s for
-  the runner's next poll. The `/live` page polls `/state` every 10 s (60 s hidden) and a
+- Runner polls: cold 15 s = 240/hour (5,760/day); busy 5 s while it works on a search
+  and nobody watches = 720/hour (17,280 for a whole day of work); hot 1.5 s = 2,400/hour,
+  only while a visible `/live` page asked something in the last 2 min, or commands are
+  waiting. The runner's event calls follow its batches (a few per 15–90 s batch). So a
+  runner working all day with nobody watching makes about 25k requests, under
+  `SOFT_DAILY`. A visible `/live` page on a running search costs about 4k/hour (the
+  runner hot, `/state` every 10 s, events every 3 s), so saver mode starts after roughly
+  15 hours of watching in one day.
+- A hidden tab keeps polling slowly but sends `X-Live-Visible: 0`, and so does the
+  header's `/state` poll on other pages (every 30 s, 120 s hidden, and only while a
+  search is running, paused or in review). So neither a forgotten background tab (that
+  was ~58k runner requests/day) nor a visible tab on another page keeps the runner hot.
+  The cost: a control reaches the runner in a few seconds while the `/live` page is open,
+  within about 5 s while the runner works on a search, and up to 15 s when it is idle
+  (§4.2 `poll_ms`). The `/live` page polls `/state` every 10 s (60 s hidden) and a
   running search's events every 3 s while visible (15 s hidden; a batch takes 15–90 s);
   10 s in review/paused (30 s hidden); 60 s when finished (not at all hidden).
 - Daily budget guard: the hub counts every request it handles (browser + runner) per UTC
@@ -476,14 +678,15 @@ replaces the optimistic time of a Stop) and cleared when the search runs again (
   loses at most that tail), reloaded when the object starts and reset at 00:00 UTC.
   Requests the Worker refuses before the hub (Access or token failures) are not counted.
   Past `SOFT_DAILY` = 60,000 the hub is in **saver** mode for the rest of the day: the
-  runner polls cold even while a browser watches (a poll that delivers commands still
-  answers hot, but a new command waits for the runner's next poll, up to 15 s),
-  `GET /state` reports `budget.saver = true`, and the page shows one calm notice ("Saving
-  Cloudflare requests: updates slow down for the rest of the day (UTC)") and polls a
-  running search's events every 10 s at most.
+  runner polls cold even while a browser watches or it works on a search (a poll that
+  delivers commands still answers hot, but a new command waits for the runner's next
+  poll, up to 15 s), `GET /state` reports `budget.saver = true`, and the page shows one
+  calm notice ("Saving Cloudflare requests: updates slow down for the rest of the day
+  (UTC)") and polls a running search's events every 10 s at most.
 - DO rows written: ~1 event + ~5 result rows per batch → a full sweep ≈ 6k rows; one
   runner mark per events call; the request counter about once a minute (≈ 1.5k/day);
-  the `hub_id` meta row once per storage lifetime.
+  the `hub_id` meta row once per storage lifetime; the `schema` meta row once per
+  migration.
 
 ## 8. Not in v1
 

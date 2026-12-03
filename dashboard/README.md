@@ -118,13 +118,13 @@ pm live serve    ──▶ /live-runner/*  Bearer RUNNER_TOKEN      ─┘
 | `GET /api/live/searches/:id` | browser | snapshot, the first page of results (score ≥ 1, best first, ≤ 5,000), keyword matches, `last_seq`, `results_total`, `results_next` |
 | `GET /api/live/searches/:id/results?after=<results_next>` | browser | the next page of results (`limit` 1..5,000 optional) |
 | `GET /api/live/searches/:id/events?after=<seq>` | browser | the search's events after `seq`, ≤ 500 per call |
-| `PATCH /api/live/searches/:id/spec` | browser | edit the topic spec (only while the search is in `review`) |
-| `POST /api/live/searches/:id/start` | browser | `review` → `queued` (optionally with the final spec) |
-| `POST /api/live/searches/:id/control` | browser | `pause`, `resume` (from paused, stopped or failed), `stop`, `continue_full` |
+| `PATCH /api/live/searches/:id/spec` | browser | edit the topic spec (only while the search is in `review`; 409 on a lost search) |
+| `POST /api/live/searches/:id/start` | browser | `review` → `queued` (optionally with the final spec; 409 on a lost search) |
+| `POST /api/live/searches/:id/control` | browser | `pause`, `resume` (from paused, stopped or failed), `stop`, `continue_full`; `resume` and `continue_full` answer 409 on a lost search |
 | `DELETE /api/live/searches/:id` | browser | delete it (the runner also stops it) |
 | `POST /api/live/digests` | browser | queue 1..50 papers for an 8-aspect digest |
 | `GET /api/live/digests?ids=a,b` / `GET /api/live/digests/:paper_id` | browser | digest status / the digest |
-| `POST /live-runner/poll` | runner | `{runner_id, version, busy, after_cmd, hub_id?}` → commands after `after_cmd` (≤ 100), the next `poll_ms`, `max_cmd_id` (highest id ever issued) and `hub_id` (this hub's storage id) |
+| `POST /live-runner/poll` | runner | `{runner_id, version, busy, after_cmd, hub_id?}` → commands after `after_cmd` (≤ 100), the next `poll_ms`, `max_cmd_id` (highest id ever issued), `hub_id` (this hub's storage id) and `open_ids` (unfinished searches the runner should already have, ≤ 200) |
 | `POST /live-runner/events` | runner | `{runner_id, events}`, ≤ 200 events per call (status, results, progress, ...); events at or below the runner's last stored `rseq` are skipped as `duplicates`; `ignored_ids` lists the searches the hub does not have |
 | `PUT /live-runner/digests/:paper_id` | runner | store a finished digest |
 | any other `/api/*` | | JSON 404 |
@@ -145,8 +145,17 @@ the header counts as visible. Runner-side guarantees:
   again from 0 and gets every command of the reset hub.
 - `after_cmd` acknowledges commands only when the poll carries this hub's `hub_id`. A
   command any runner has acknowledged is never delivered again, so a runner with a fresh
-  local database does not replay old searches or digests. It is not sent the searches
-  created before either: stop or delete those on the page.
+  local database does not replay old searches or digests.
+- Instead, every poll answer lists in `open_ids` the unfinished searches the runner
+  should already have (their `search.create` is at or below its `after_cmd`; only for a
+  poll with this hub's `hub_id`). A runner with no record of one (its database was lost
+  or replaced) sends a status event with `lost: true`. The hub then marks the search
+  `failed` and `lost`, keeps its results, and answers 409 ("The runner no longer has this
+  search; start a new search.") to resume, continue, start and spec edits. The page
+  offers **Search again** and **Delete** instead of Retry. Two runner databases on one
+  hub would report each other's searches lost, so point test runners at `wrangler dev`.
+- A runner that says `busy` (glm work running or queued) polls every 5 s instead of
+  15 s when nobody watches, so a control reaches it sooner. Not in saver mode.
 - Each event carries the runner's outbox sequence number (`rseq`), so a chunk resent after
   a lost answer is stored once. The runner stops its copy of a search the hub answers in
   `ignored_ids` (deleted there).
@@ -198,6 +207,11 @@ kept in full; the browser reads results in pages of at most 5,000, see
    database are not touched.
 3. Point the runner at it: `pm live serve --hub http://127.0.0.1:8787`.
 
+Without the hub or the runner, `VITE_LIVE_MOCK=1 npm run dev` runs the Live page against
+a simulated hub (dev only; synthetic papers and scores). Add `mock_offline=1` to the URL
+to see the runner offline, `mock_saver=1` for the request-saving notice, or
+`mock_lost=1` for a search the runner lost.
+
 A quick check with curl, with the token from `.dev.vars` in `$RUNNER_TOKEN`:
 
 ```sh
@@ -229,7 +243,10 @@ The automatic deploy neither sets secrets nor changes Access, so do these first:
    these paths no Access token reaches the Worker and every live request gets 403.
 3. **Deploy:** `npm run deploy`, or push to `main`. The first deploy applies the Durable
    Object migration `v1`, which creates the `LiveHub` SQLite class; the *Edit Cloudflare
-   Workers* API token the workflow uses covers it.
+   Workers* API token the workflow uses covers it. The hub also updates its own tables
+   when it starts (a list of one-time migrations in `worker/live/core.ts`, counted in its
+   meta row `schema`): after a deploy, the first request adds any new column in place
+   and keeps every search and result.
 4. **Check:** sign in, open `/live`, start `pm live serve`; the runner shows as online
    within one poll.
 
@@ -251,25 +268,28 @@ they reset at 00:00 UTC, and past them calls fail until the reset):
 | DO rows written | 100,000/day | see below |
 | DO SQL storage | 5 GB in total | ≤ 50 searches, ≤ 5,000 events each; a full screening is about 10 MB |
 
-- **Requests.** The runner polls every 15 s when nobody is watching (about 5.8k/day) and
-  every 1.5 s while a *visible* `/live` page asked something in the last 2 minutes, or
-  commands are waiting (about 2.4k/hour). The page polls a running search every 3 s while
-  visible (a batch takes 15-90 s) and says whether the tab is visible on every call, so a
-  Live tab left open in the background no longer keeps the runner fast (that used to be
-  about 58k runner requests a day); the header on other pages never does. A day with a
-  few hours of watching stays around 20-40k.
+- **Requests.** The runner polls every 15 s when idle and nobody is watching (240/hour,
+  about 5.8k/day), every 5 s while it works on a search (720/hour, about 17.3k for a
+  whole day of work), and every 1.5 s while a *visible* `/live` page asked something in
+  the last 2 minutes, or commands are waiting (about 2.4k/hour). A runner working all
+  day with nobody watching makes about 25k requests, events included. The page polls a
+  running search every 3 s while visible (a batch takes 15-90 s) and says whether the
+  tab is visible on every call, so a Live tab left open in the background no longer
+  keeps the runner fast (that used to be about 58k runner requests a day); the header on
+  other pages never does. Watching a running search costs about 4k requests an hour, so
+  the 60k guard below is reached after roughly 15 hours of watching in one day.
 - **Budget guard.** The hub counts every request it handles per UTC day (in memory,
   saved every 100 requests or 60 s, reset at 00:00 UTC) and reports it in
   `GET /api/live/state` as `budget: {day, requests, soft_limit, saver}`. Past 60,000 it
   saves requests for the rest of the day: the runner polls every 15 s even while you watch
-  (a click reaches it at its next poll, within 15 s), and the page
+  or it works (a click reaches it at its next poll, within 15 s), and the page
   shows "Saving Cloudflare requests: updates slow down for the rest of the day (UTC)" and
   polls a running search every 10 s.
 - **Rows written.** One per command, two per logged event (row and index), one per
   result, one search snapshot and one runner event mark per runner call, liveness
   timestamps at most every 20-30 s, the request counter about once a minute (about
-  1.5k/day) and the `hub_id` once per storage. A full screening of the 57,899-paper corpus (about 1,000 batches) is roughly
-  12-15k rows.
+  1.5k/day), the `hub_id` once per storage and the `schema` row once per migration. A
+  full screening of the 57,899-paper corpus (about 1,000 batches) is roughly 12-15k rows.
 
 ## Layout of the code
 

@@ -3,7 +3,18 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { BUDGET_SAVE_EVERY, LiveHubCore, POLL_COLD_MS, POLL_HOT_MS, SOFT_DAILY, type HubOptions } from "./core.ts";
+import {
+  BUDGET_SAVE_EVERY,
+  LiveHubCore,
+  LOST_CONFLICT,
+  LOST_ERROR,
+  OPEN_IDS_MAX,
+  POLL_BUSY_MS,
+  POLL_COLD_MS,
+  POLL_HOT_MS,
+  SOFT_DAILY,
+  type HubOptions,
+} from "./core.ts";
 import { syncDatabaseSql } from "./sql.ts";
 
 const T0 = Date.parse("2026-12-03T12:00:00Z");
@@ -868,7 +879,7 @@ test("the per-search event log is trimmed to the newest events", () => {
 test("poll_ms is hot after a browser request or with pending commands, else cold; online within 45 s", () => {
   const h = makeHub();
   let r = h.poll(0);
-  assert.deepEqual(r.body, { commands: [], poll_ms: POLL_COLD_MS, max_cmd_id: 0, hub_id: h.hubId() });
+  assert.deepEqual(r.body, { commands: [], poll_ms: POLL_COLD_MS, max_cmd_id: 0, hub_id: h.hubId(), open_ids: [] });
 
   h.browser("GET", "/state");
   h.advance(60_000);
@@ -1315,4 +1326,216 @@ test("event marks are kept for the 20 most recently active runners", () => {
   assert.equal(h.emitSeq("runner-1", [[5, wait]]).body.duplicates, 1);
   assert.equal(h.emitSeq("runner-20", [[5, wait]]).body.duplicates, 1);
   assert.equal(h.emitSeq("runner-0", [[5, wait]]).body.duplicates, undefined);
+});
+
+// The text a runner sends with a lost search (P9); the hub's fallback is the same.
+const LOST_TEXT =
+  "The runner on your computer has no record of this search (its database was reset or replaced). " +
+  "Results so far are kept; start a new search to read the rest.";
+
+test("open_ids: the unfinished searches a runner must already have, only for this hub's hub_id", () => {
+  const h = makeHub();
+  const [a, b, c] = ["first search", "second search", "third search"].map((q) => h.create(q));
+  const open = (after: number, hub?: string | null) => h.poll(after, false, hub === undefined ? h.hubId() : hub).body.open_ids;
+  // nothing handled yet: the creates come in this answer
+  let r = h.poll(0);
+  assert.deepEqual([r.body.commands.length, r.body.open_ids], [3, []]);
+  // a search whose search.create is above the cursor is not listed (not handled yet)
+  assert.deepEqual(open(2), [a, b]);
+  // another hub's id, or none stored yet: the cursor counts another hub's commands
+  assert.deepEqual(open(2, null), []);
+  assert.deepEqual(open(2, "5b1d7c52-8f0e-4d3a-9c6b-2a4e8f1d0c37"), []);
+  assert.deepEqual(open(3), [a, b, c]);
+
+  // in review, paused or queued again: still unfinished, still listed
+  h.emit([
+    { search_id: a, type: "status", data: { status: "review" } },
+    { search_id: b, type: "status", data: { status: "paused" } },
+  ]);
+  assert.deepEqual(open(3), [a, b, c]);
+  // done, stopped (also the page's optimistic Stop) and failed ones are not
+  h.emit([{ search_id: a, type: "status", data: { status: "done" } }]);
+  assert.equal(h.browser("POST", `/searches/${b}/control`, { action: "stop" }).status, 200);
+  assert.deepEqual(open(4), [c]);
+  h.emit([{ search_id: c, type: "status", data: { status: "failed", error: "5 consecutive batch failures" } }]);
+  assert.deepEqual(open(4), []);
+  // ... until they run again
+  assert.equal(h.browser("POST", `/searches/${c}/control`, { action: "resume" }).status, 200);
+  assert.deepEqual(open(5), [c]);
+
+  // A runner with a fresh database (this hub's id stored from its first poll): its
+  // cursor 0 counts none of the searches, even those a runner before it acknowledged
+  // (commands it will never get) ...
+  const d = h.create("fourth search");
+  r = h.poll(0);
+  assert.deepEqual([r.body.commands.map((x: { search_id: string }) => x.search_id), r.body.open_ids, r.body.max_cmd_id], [[d], [], 6]);
+  // ... until its cursor passes their search.create (handled commands, or max_cmd_id
+  // taken as the cursor after an answer with no command)
+  assert.deepEqual(open(5), [c]);
+  assert.deepEqual(open(6), [c, d]);
+
+  // kept in storage: the same after a restart
+  const again = makeHub({}, h.db);
+  assert.deepEqual(again.poll(6, false, h.hubId()).body.open_ids, [c, d]);
+  // deleted: gone
+  h.browser("DELETE", `/searches/${c}`);
+  assert.deepEqual(open(7), [d]);
+});
+
+test("open_ids: oldest first, at most 200", () => {
+  const h = makeHub({ maxSearches: 300 });
+  const ids = Array.from({ length: OPEN_IDS_MAX + 5 }, (_, i) => h.create(`search number ${i}`));
+  const r = h.poll(ids.length);
+  assert.equal(OPEN_IDS_MAX, 200);
+  assert.deepEqual(r.body.open_ids, ids.slice(0, OPEN_IDS_MAX));
+});
+
+test("storage from before create_cmd: the column is added once, and its old searches are never listed", () => {
+  const db = new DatabaseSync(":memory:");
+  // the searches and meta tables as the previous hub version made them
+  db.exec(`CREATE TABLE searches (
+     id TEXT PRIMARY KEY, created TEXT NOT NULL, status TEXT NOT NULL,
+     n_events INTEGER NOT NULL DEFAULT 0, snapshot TEXT NOT NULL) WITHOUT ROWID`);
+  db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID");
+  db.exec("CREATE TABLE commands (cmd_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, search_id TEXT, payload TEXT NOT NULL, created TEXT NOT NULL)");
+  const created = new Date(T0 - 60_000).toISOString();
+  const old = {
+    id: "oldsearch01", query: "an older search", mode: "quick", status: "scoring", spec: null, progress: null, error: null,
+    can_continue: false, created, updated: created, started: created, finished: null,
+  };
+  db.prepare("INSERT INTO searches (id, created, status, n_events, snapshot) VALUES (?, ?, ?, 0, ?)").run(old.id, created, old.status, JSON.stringify(old));
+  db.prepare("INSERT INTO commands VALUES (1, 'search.create', ?, '{}', ?)").run(old.id, created);
+  db.prepare("INSERT INTO meta VALUES ('hub_id', 'old-hub-0001'), ('cmd_acked', '1')").run();
+
+  const h = makeHub({}, db);
+  const columns = () => (db.prepare("SELECT name FROM pragma_table_info('searches')").all() as { name: string }[]).map((x) => x.name);
+  assert.ok(columns().includes("create_cmd"));
+  const schema = () => (db.prepare("SELECT value FROM meta WHERE key = 'schema'").get() as { value: string }).value;
+  assert.equal(schema(), "1");
+  assert.equal(h.browser("GET", `/searches/${old.id}`).body.search.status, "scoring", "the old search is kept");
+  // unfinished, but with no recorded search.create: never listed
+  assert.deepEqual(h.poll(1, false, "old-hub-0001").body.open_ids, []);
+  const fresh = h.create("a new search");
+  assert.deepEqual(h.poll(2, false, "old-hub-0001").body.open_ids, [fresh]);
+  // a restart does not run the change again
+  const again = makeHub({}, db);
+  assert.equal(schema(), "1");
+  assert.deepEqual(again.poll(2, false, "old-hub-0001").body.open_ids, [fresh]);
+  // a new storage gets the column the same way
+  const blank = makeHub();
+  assert.equal((blank.db.prepare("SELECT value FROM meta WHERE key = 'schema'").get() as { value: string }).value, "1");
+});
+
+test("a search the runner has no record of: lost, failed with the reason, and it cannot run again", () => {
+  const h = makeHub();
+  const quick = h.create("was being read");
+  const review = h.create("waiting in review", "full");
+  const other = h.create("still fine");
+  h.poll(0);
+  h.emit([
+    { search_id: quick, type: "status", data: { status: "scoring" } },
+    { search_id: quick, type: "batch_done", data: { batch_no: 0, kind: "mixed", n: 60, seconds: 1, zeros: 59, results: [result("acl:kept", 2)] } },
+    { search_id: review, type: "spec", data: { spec: SPEC, seconds: 1 } },
+    { search_id: review, type: "status", data: { status: "review" } },
+    { search_id: other, type: "status", data: { status: "scoring" } },
+  ]);
+  assert.deepEqual(h.poll(3).body.open_ids, [quick, review, other]);
+  const snap = (id: string) => h.browser("GET", `/searches/${id}`).body;
+  // the runner (a new database) answers open_ids, or a control for a search it lacks
+  h.advance(5_000);
+  let r = h.emit([
+    { search_id: quick, type: "status", data: { status: "failed", error: LOST_TEXT, lost: true } },
+    // the status is failed whatever the event says; the hub has its own text if none is sent
+    { search_id: review, type: "status", data: { status: "review", lost: true } },
+  ]);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  let s = snap(quick);
+  assert.deepEqual(
+    [s.search.status, s.search.lost, s.search.error, s.search.can_continue, s.search.finished],
+    ["failed", true, LOST_TEXT, false, new Date(T0 + 5_000).toISOString()],
+  );
+  assert.deepEqual(s.results.map((x: { paper: { id: string } }) => x.paper.id), ["acl:kept"], "results so far are kept");
+  assert.deepEqual([snap(review).search.status, snap(review).search.lost, snap(review).search.error], ["failed", true, LOST_ERROR]);
+  assert.equal(LOST_ERROR, LOST_TEXT);
+  assert.deepEqual(h.poll(3).body.open_ids, [other], "a lost search is finished");
+  // the list says so too; other searches carry no lost field
+  const summaries = new Map(h.browser("GET", "/state").body.searches.map((x: { id: string }) => [x.id, x]));
+  assert.equal((summaries.get(quick) as { lost?: boolean }).lost, true);
+  assert.equal("lost" in (summaries.get(other) as object), false);
+  assert.equal("lost" in snap(other).search, false);
+
+  // nothing can run it again: 409 with a short reason, and no command is queued
+  const before = h.poll(3).body.max_cmd_id;
+  const refused = [
+    h.browser("POST", `/searches/${quick}/control`, { action: "resume" }),
+    h.browser("POST", `/searches/${quick}/control`, { action: "continue_full" }),
+    h.browser("POST", `/searches/${review}/start`, {}),
+    h.browser("POST", `/searches/${review}/start`, { spec: SPEC }),
+    h.browser("PATCH", `/searches/${review}/spec`, { spec: SPEC }),
+  ];
+  for (const x of refused) assert.deepEqual([x.status, x.body], [409, { error: LOST_CONFLICT }]);
+  assert.equal(LOST_CONFLICT, "The runner no longer has this search; start a new search.");
+  assert.equal(h.poll(3).body.max_cmd_id, before);
+  // the mark is kept in storage
+  const again = makeHub({}, h.db);
+  assert.equal(again.browser("GET", `/searches/${quick}`).body.search.lost, true);
+  assert.equal(again.browser("POST", `/searches/${quick}/control`, { action: "resume" }).status, 409);
+
+  // pause / stop / delete are not refused for being lost (a failed search has nothing to
+  // pause or stop: the usual answers); delete takes it off the page
+  r = h.browser("POST", `/searches/${quick}/control`, { action: "stop" });
+  assert.deepEqual([r.status, r.body.error], [409, "The search is already failed."]);
+  r = h.browser("POST", `/searches/${quick}/control`, { action: "pause" });
+  assert.deepEqual([r.status, r.body.error], [409, "Cannot pause a search that is failed."]);
+  assert.equal(h.browser("DELETE", `/searches/${quick}`).status, 200);
+  assert.equal(h.browser("GET", `/searches/${quick}`).status, 404);
+
+  // a later status from the runner itself (its old database came back): no longer lost
+  h.emit([{ search_id: review, type: "status", data: { status: "review" } }]);
+  s = snap(review).search;
+  assert.deepEqual([s.status, "lost" in s, s.error], ["review", false, null]);
+  assert.equal(h.browser("POST", `/searches/${review}/start`, {}).status, 200);
+
+  // validation: a boolean when present
+  for (const bad of ["yes", 1, null, {}]) {
+    r = h.emit([{ search_id: other, type: "status", data: { status: "failed", lost: bad } }]);
+    assert.equal(r.status, 400, JSON.stringify(bad));
+  }
+  assert.equal(snap(other).search.status, "scoring", "a rejected call changes nothing");
+  h.emit([{ search_id: other, type: "status", data: { status: "paused", lost: false } }]);
+  assert.deepEqual([snap(other).search.status, "lost" in snap(other).search], ["paused", false]);
+});
+
+test("poll_ms: a busy runner polls every 5 s instead of 15 s; hot and saver mode are unchanged", () => {
+  const h = makeHub({ softDaily: 40 });
+  const pollMs = (busy: boolean, after = 0) => h.poll(after, busy).body.poll_ms;
+  assert.equal(POLL_BUSY_MS, 5000);
+  // nobody watching: cold when idle, 5 s while working
+  assert.equal(pollMs(false), POLL_COLD_MS);
+  assert.equal(pollMs(true), POLL_BUSY_MS);
+  assert.equal(pollMs(false), POLL_COLD_MS, "busy is read from each poll");
+  // a watching browser or a pending command: hot, busy or not
+  h.tab("1", "GET", "/state");
+  assert.equal(pollMs(true), POLL_HOT_MS);
+  assert.equal(pollMs(false), POLL_HOT_MS);
+  h.advance(121_000);
+  assert.equal(pollMs(true), POLL_BUSY_MS);
+  h.tab("0", "POST", "/digests", { paper_ids: ["acl:2025.acl-long.1"] });
+  h.advance(121_000);
+  let r = h.poll(0, true);
+  assert.deepEqual([r.body.commands.length, r.body.poll_ms], [1, POLL_HOT_MS]);
+  assert.equal(pollMs(true, 1), POLL_BUSY_MS);
+
+  // saver mode: busy no longer speeds it up; commands still do
+  while (!h.browser("GET", "/state").body.budget.saver) h.poll(1);
+  assert.equal(pollMs(true, 1), POLL_COLD_MS);
+  assert.equal(pollMs(false, 1), POLL_COLD_MS);
+  h.tab("1", "GET", "/state");
+  assert.equal(pollMs(true, 1), POLL_COLD_MS, "watched and busy, but saving requests");
+  h.create();
+  r = h.poll(1, true);
+  assert.deepEqual([r.body.commands.length, r.body.poll_ms], [1, POLL_HOT_MS]);
+  // the next UTC day: busy polling is back
+  h.advance(Date.parse("2026-12-04T00:00:01Z") - h.now());
+  assert.equal(pollMs(true, 2), POLL_BUSY_MS);
 });

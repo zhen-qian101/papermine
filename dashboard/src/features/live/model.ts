@@ -8,7 +8,7 @@ import type {
   Spec, SpecEvent, StateResponse, Status, StatusEvent, WaitingSlotEvent,
 } from "../../../shared/live.ts";
 import { fmtInt, plural } from "../../lib/format.ts";
-import { isFinished, isRunning, pctDone, relevantCount, targetBatches } from "./summary.ts";
+import { isFinished, isLost, isRunning, pctDone, relevantCount, targetBatches } from "./summary.ts";
 
 export * from "./summary.ts";
 
@@ -372,22 +372,31 @@ export function applyEvents(view: SearchView, events: readonly LiveEvent[], now:
       case "status": {
         if (!isObj(d) || typeof d.status !== "string") break;
         const s = d as unknown as StatusEvent;
-        const finished = isFinished(s.status);
+        // lost: the runner has no record of the search (docs/live-search.md). Like the hub,
+        // the search is then failed with the runner's words (or LOST_TEXT), whatever status
+        // the event names.
+        const lost = d.lost === true;
+        const status = eventStatus(d);
+        const finished = isFinished(status);
         const wasFinished = isFinished(search.status);
         search = {
           ...search,
-          status: s.status,
-          error: s.error ?? (s.status === "failed" ? search.error : null),
+          status,
+          error: lost ? (typeof s.error === "string" && s.error ? s.error : LOST_TEXT) : s.error ?? (status === "failed" ? search.error : null),
           finished: finished ? search.finished ?? e.ts : null,
           // the snapshot is authoritative; this only covers the moments before it is re-read
-          can_continue: s.status === "done" ? search.mode === "quick" : s.status === "stopped" ? search.can_continue : false,
+          can_continue: status === "done" ? search.mode === "quick" : status === "stopped" ? search.can_continue : false,
         };
-        act = { ...act, message: s.message ?? null, waitingSlot: null, current: s.status === "scoring" ? act.current : null };
+        // A later status without the mark means the runner has the search after all; the
+        // hub drops the mark too.
+        if (lost) search = { ...search, lost: true };
+        else if (search.lost !== undefined) { search = { ...search }; delete search.lost; }
+        act = { ...act, message: s.message ?? null, waitingSlot: null, current: status === "scoring" ? act.current : null };
         // Re-read the snapshot when the search ends, waits for review, or starts again
         // after it ended (resume, retry, continue_full): the mode, error and can_continue
         // of the hub's snapshot have no event of their own.
-        if (finished || s.status === "review" || (wasFinished && !finished)) v = { ...v, stale: true };
-        v = { ...v, statusSeqs: { ...v.statusSeqs, [s.status]: e.seq } };
+        if (finished || status === "review" || (wasFinished && !finished)) v = { ...v, stale: true };
+        v = { ...v, statusSeqs: { ...v.statusSeqs, [status]: e.seq } };
         break;
       }
       case "keyword_results": {
@@ -565,22 +574,99 @@ export const REQUESTED_TEXT: Record<ControlRequest["action"], string> = {
 };
 
 /**
- * The runner polls the hub every 1.5 s while a visible /live page watched it in the last
- * 2 minutes, else every 15 s (worker core.ts POLL_HOT_MS, POLL_COLD_MS; always 15 s in the
- * hub's saver mode). A control sent in the first seconds after opening the page, or in
- * saver mode, can take that long to reach it.
+ * How often the runner polls the hub, so how soon it gets a control (worker core.ts): every
+ * 1.5 s while a visible /live page watched it in the last 2 minutes (POLL_HOT_MS); else
+ * every 5 s while it works on a search (POLL_BUSY_MS) and 15 s when idle (POLL_COLD_MS).
+ * While the hub saves requests it is always 15 s. A control sent in the first seconds after
+ * opening the page waits for the runner's next poll at the slower rate.
  */
+export const RUNNER_BUSY_POLL_S = 5;
 export const RUNNER_SLOW_POLL_S = 15;
 
+/** How soon the runner gets a control sent from this page. `saver`: the hub saves requests (budget.saver). */
+export function controlDelayText(saver = false): string {
+  if (saver) return `The hub is saving requests today, so the runner gets it within ${RUNNER_SLOW_POLL_S} s.`;
+  return `The runner gets it in a few seconds while this page is open, within about ${RUNNER_BUSY_POLL_S} s while it is working on a search, and up to ${RUNNER_SLOW_POLL_S} s when it is idle.`;
+}
+
 /** The note under a control the runner has not answered yet. */
-export function requestedNoteText(action: ControlRequest["action"], runnerOnline: boolean): string {
+export function requestedNoteText(action: ControlRequest["action"], runnerOnline: boolean, saver = false): string {
   const what = `${REQUESTED_TEXT[action] ?? "Request sent"}.`;
   if (!runnerOnline) return `${what} The runner is offline: the request waits in the hub until it starts again.`;
-  const gets = `The runner gets it within ${RUNNER_SLOW_POLL_S} s, usually a few seconds`;
+  const gets = controlDelayText(saver);
   if (action === "pause" || action === "stop") {
-    return `${what} ${gets}. If glm is in the middle of a batch for this search, that batch finishes first: usually under a minute, about 3 min for a batch with many relevant papers. If the runner is only waiting for glm, it stops waiting at once.`;
+    return `${what} ${gets} A batch already being read for this search finishes first: usually under a minute, about 3 min for a batch with many relevant papers. If the runner is only waiting for glm, it stops waiting at once.`;
   }
-  return `${what} ${gets}; glm starts on it as soon as it is free.`;
+  return `${what} ${gets} A batch or digest already being read finishes first; then glm starts on it.`;
+}
+
+// ---------------------------------------------------------------- a search the runner lost (docs/live-search.md, lost searches)
+
+/**
+ * The runner's words for a search it has no record of (its database was reset or replaced):
+ * papermine/live/runner.py sends them as the error of its `{status: "failed", lost: true}` event.
+ */
+export const LOST_TEXT = "The runner on your computer has no record of this search (its database was reset or replaced). Results so far are kept; start a new search to read the rest.";
+
+/** The error a lost search shows: the runner's words, or LOST_TEXT when the hub has none. */
+export const lostErrorText = (s: Pick<Search, "error">): string => s.error?.trim() || LOST_TEXT;
+
+/** The status a status event leaves the search in: failed when it marks the search lost (as the hub stores it). */
+const eventStatus = (d: Record<string, unknown>): Status => (d.lost === true ? "failed" : (d.status as Status));
+
+/** What a failed or lost search keeps: "60 relevant papers from 40 batches are kept." */
+export function keptText(p: Progress | null): string {
+  const batches = p?.done_batches ?? 0;
+  if (!batches) return "No batches were read, so there are no results.";
+  const n = relevantCount(p);
+  const from = plural(batches, "batch", "batches");
+  if (!n) return `No relevant paper in ${from}.`;
+  return `${plural(n, "relevant paper")} from ${from} ${n === 1 ? "is" : "are"} kept.`;
+}
+
+export type ControlIcon = "pause" | "play" | "stop" | "retry";
+export interface ControlButton { action: ControlAction; label: string; icon: ControlIcon; primary: boolean; title?: string }
+
+/**
+ * The control buttons of a search, by status. A lost search has none (no Retry or Resume:
+ * the runner cannot continue it); the page offers Search again and Delete instead.
+ */
+export function controlButtons(s: Pick<Search, "status" | "can_continue"> & { lost?: boolean | null }): ControlButton[] {
+  if (isLost(s)) return [];
+  const stop = (title?: string): ControlButton => ({ action: "stop", label: "Stop", icon: "stop", primary: false, title });
+  switch (s.status) {
+    case "queued": case "keyword": case "drafting": case "planning":
+      return [stop("Stop this search; whatever it found is kept")];
+    case "scoring":
+      return [{ action: "pause", label: "Pause", icon: "pause", primary: false, title: "glm finishes the batch it is reading, then waits" }, stop("Stop and keep the results so far")];
+    case "paused":
+      return [{ action: "resume", label: "Resume", icon: "play", primary: true }, stop()];
+    case "stopped":
+      return [{ action: "resume", label: "Resume", icon: "play", primary: false, title: "Continue reading from the first unread batch" }];
+    case "failed":
+      return [{ action: "resume", label: "Retry", icon: "retry", primary: true, title: "Resume at the first unfinished batch" }];
+    case "done":
+      return s.can_continue
+        ? [{ action: "continue_full", label: "Continue to full screening", icon: "play", primary: true, title: "Read the rest of the corpus in the same order; no paper is read twice" }]
+        : [];
+    case "review":
+      return []; // the spec editor owns Start
+  }
+}
+
+/** Longest query the hub accepts (and the search form takes). */
+export const MAX_QUERY_CHARS = 500;
+
+/** "Search again": the search form, filled in with the same words and mode (a new search). */
+export function searchAgainHref(s: Pick<Search, "query" | "mode">): string {
+  return `/live?${new URLSearchParams({ q: s.query, mode: s.mode })}`;
+}
+
+/** What /live?q=<words>&mode=<quick|full> fills the search form with (searchAgainHref); null without words. */
+export function searchAgainFrom(params: URLSearchParams): { query: string; mode: Mode } | null {
+  const query = (params.get("q") ?? "").trim().slice(0, MAX_QUERY_CHARS);
+  if (!query) return null;
+  return { query, mode: params.get("mode") === "full" ? "full" : "quick" };
 }
 
 /**
@@ -593,7 +679,7 @@ export function withStatusSeqs(view: SearchView, events: readonly LiveEvent[], a
   let seqs = view.statusSeqs;
   for (const e of events) {
     if (e.type !== "status" || e.search_id !== view.search.id || e.seq <= after || e.seq > upTo) continue;
-    const st = isObj(e.data) && typeof e.data.status === "string" ? (e.data.status as Status) : null;
+    const st = isObj(e.data) && typeof e.data.status === "string" ? eventStatus(e.data) : null;
     if (st && e.seq > (seqs[st] ?? 0)) seqs = { ...seqs, [st]: e.seq };
   }
   return seqs === view.statusSeqs ? view : { ...view, statusSeqs: seqs };

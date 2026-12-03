@@ -2,6 +2,7 @@
 // the owner's computer (`pm live serve`) has glm read the corpus and score each paper
 // 0-3, and this page mirrors it by polling the Worker's hub.
 //   /live                 query box + recent searches
+//   /live?q=<words>&mode=<quick|full>   the query box filled in (Search again on a lost search)
 //   /live?id=<search>     one search: progress, keyword matches, spec, streaming results
 //   /live?id=..&digest=<paper id>   the paper's 8-aspect digest in a side panel
 import { useCallback, useMemo, useState } from "react";
@@ -21,8 +22,8 @@ import { IconBack, IconPlay, IconTrash } from "../features/live/icons.tsx";
 import { KeywordSection } from "../features/live/KeywordList.tsx";
 import { LiveSearchProgress } from "../features/live/LiveSearchProgress.tsx";
 import {
-  controlErrorText, CORPUS_PAPERS, FULL_SWEEP_TEXT, isRunning, liveHref, MODE_LABEL, rankedRows, readState, relevantCount, targetBatches,
-  type SearchView,
+  controlErrorText, CORPUS_PAPERS, FULL_SWEEP_TEXT, isRunning, isSaving, liveHref, MODE_LABEL, rankedRows, readState, relevantCount, searchAgainFrom,
+  targetBatches, type SearchView,
 } from "../features/live/model.ts";
 import { AccessNotice, BudgetNotice, ConnectionNotice, RunnerNotice } from "../features/live/Notices.tsx";
 import { RecentSearches } from "../features/live/RecentSearches.tsx";
@@ -53,7 +54,7 @@ export default function Live() {
       {id ? null : <title>Live search · papermine</title>}
       {LIVE_MOCK ? (
         <p role="note" className="mb-4 rounded-md border border-dashed border-line-2 px-3 py-2 text-xs text-ink-2">
-          <span className="font-semibold text-ink">Mock API (dev only).</span> This page talks to a simulated hub (VITE_LIVE_MOCK=1): papers, scores and digests are synthetic. Add <code className="font-mono">mock_offline=1</code> to the URL to see the runner offline, <code className="font-mono">mock_saver=1</code> for the request-saving notice.
+          <span className="font-semibold text-ink">Mock API (dev only).</span> This page talks to a simulated hub (VITE_LIVE_MOCK=1): papers, scores and digests are synthetic. Add <code className="font-mono">mock_offline=1</code> to the URL to see the runner offline, <code className="font-mono">mock_saver=1</code> for the request-saving notice, <code className="font-mono">mock_lost=1</code> for a search the runner lost.
         </p>
       ) : null}
       <div className="mb-5 grid gap-3 empty:hidden">
@@ -62,14 +63,20 @@ export default function Live() {
         <ConnectionNotice error={snap.stateError} retryAt={snap.stateRetryAt} onRetry={refreshState} />
         <BudgetNotice budget={snap.state?.budget} />
       </div>
-      {id ? <SearchPage id={id} runner={snap.state?.runner ?? null} digests={snap.state?.digests ?? null} /> : <Home blocked={blocking} signedOut={access.state === "signed-out"} />}
+      {id
+        ? <SearchPage id={id} runner={snap.state?.runner ?? null} digests={snap.state?.digests ?? null} saver={isSaving(snap.state)} />
+        : <Home blocked={blocking} signedOut={access.state === "signed-out"} again={searchAgainFrom(sp)} />}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- /live
 
-function Home({ blocked, signedOut }: { blocked: LiveApiError | null; signedOut: boolean }) {
+function Home({ blocked, signedOut, again }: {
+  blocked: LiveApiError | null; signedOut: boolean;
+  /** the words and mode to fill the form with (/live?q=..&mode=..), or null */
+  again: { query: string; mode: Mode } | null;
+}) {
   const snap = useLiveState();
   const navigate = useNavigate();
   const searches = snap.state?.searches ?? [];
@@ -86,7 +93,8 @@ function Home({ blocked, signedOut }: { blocked: LiveApiError | null; signedOut:
         title="Live search"
         lede={`Search all ${fmtInt(CORPUS_PAPERS)} papers for any topic. glm-5.3-flash reads each paper's title and abstract and scores it 0–3; keyword ranking only decides the order it reads them in.`}
       />
-      <SearchForm onSubmit={submit} disabledReason={disabledReason} />
+      {/* keyed: another Search again fills the form anew */}
+      <SearchForm key={again ? `${again.mode}:${again.query}` : ""} initial={again} onSubmit={submit} disabledReason={disabledReason} />
       <Section title="Recent searches" description="Searches run on your computer through the live-search runner and keep going when this page is closed." className="mt-8">
         <RecentSearches searches={searches} loading={!snap.stateSettled} />
       </Section>
@@ -96,7 +104,7 @@ function Home({ blocked, signedOut }: { blocked: LiveApiError | null; signedOut:
 
 // ---------------------------------------------------------------- /live?id=...
 
-function SearchPage({ id, runner, digests }: { id: string; runner: RunnerState | null; digests: StateResponse["digests"] | null }) {
+function SearchPage({ id, runner, digests, saver }: { id: string; runner: RunnerState | null; digests: StateResponse["digests"] | null; saver: boolean }) {
   const vs = useLiveSearch(id);
   if (vs && !vs.view && !vs.error && vs.retrying) {
     return (
@@ -129,7 +137,7 @@ function SearchPage({ id, runner, digests }: { id: string; runner: RunnerState |
     );
   }
   // keyed: another search (header pill, history) starts with a fresh selection, filter and editor
-  return <SearchBody key={id} id={id} vs={vs as ViewState & { view: SearchView }} runner={runner} digests={digests} />;
+  return <SearchBody key={id} id={id} vs={vs as ViewState & { view: SearchView }} runner={runner} digests={digests} saver={saver} />;
 }
 
 /** The first load of the search failed for a reason a retry can fix (hub error, network): say so, with the next try. */
@@ -157,8 +165,8 @@ function BackLink() {
   );
 }
 
-function SearchBody({ id, vs, runner, digests }: {
-  id: string; vs: ViewState & { view: SearchView }; runner: RunnerState | null; digests: StateResponse["digests"] | null;
+function SearchBody({ id, vs, runner, digests, saver }: {
+  id: string; vs: ViewState & { view: SearchView }; runner: RunnerState | null; digests: StateResponse["digests"] | null; saver: boolean;
 }) {
   const snap = useLiveSnapshot();
   const navigate = useNavigate();
@@ -237,7 +245,16 @@ function SearchBody({ id, vs, runner, digests }: {
         </button>
       </header>
 
-      <LiveSearchProgress vs={vs} runner={runner} digests={digests} onControl={(a) => void onControl(a)} busy={busy} onReconnect={() => refreshSearch(id)} />
+      <LiveSearchProgress
+        vs={vs}
+        runner={runner}
+        digests={digests}
+        saver={saver}
+        onControl={(a) => void onControl(a)}
+        busy={busy}
+        onReconnect={() => refreshSearch(id)}
+        onDelete={() => setConfirmDelete(true)}
+      />
       {actionError ? (
         <p role="alert" className="mt-3 flex items-center gap-2 rounded-md border border-line bg-danger-soft px-3 py-2 text-[0.8125rem] text-ink">
           <IconWarning className="shrink-0 text-danger" /> {actionError}

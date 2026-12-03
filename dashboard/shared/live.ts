@@ -88,11 +88,19 @@ export interface Search {
   started: string | null;
   /** When the search became done, stopped or failed; null while it can still run. */
   finished: string | null;
+  /**
+   * The runner has no record of this search (its database was reset or replaced):
+   * status is `failed`, `error` says so, and resume / start answer 409. Results so far
+   * are kept. Present (true) only on such a search; a later status the runner sends for
+   * the search (it has it after all) removes it.
+   */
+  lost?: boolean;
 }
 
+/** `lost` is present (true) only on a lost search. */
 export type SearchSummary = Pick<
   Search,
-  "id" | "query" | "mode" | "status" | "progress" | "can_continue" | "created" | "updated" | "error"
+  "id" | "query" | "mode" | "status" | "progress" | "can_continue" | "created" | "updated" | "error" | "lost"
 > & { label: string | null };
 
 export interface Result {
@@ -143,6 +151,12 @@ export interface StatusEvent {
    */
   started?: string;
   finished?: string;
+  /**
+   * The runner has no record of this search (sent with status "failed" and the reason
+   * in `error`). The hub marks the search lost (Search.lost) and applies status failed
+   * whatever `status` says. Must be a boolean when present.
+   */
+  lost?: boolean;
 }
 export interface KeywordResultsEvent { papers: PaperMeta[]; total_matches: number }
 export interface SpecEvent { spec: Spec; seconds: number }
@@ -285,6 +299,10 @@ export interface Command {
 export interface PollRequest {
   runner_id: string;
   version: string;
+  /**
+   * The runner is working on a search. A busy runner that would poll cold (15 s) is
+   * answered with poll_ms 5000 instead, except in saver mode.
+   */
   busy: boolean;
   after_cmd: number;
   /**
@@ -295,6 +313,10 @@ export interface PollRequest {
 }
 export interface PollResponse {
   commands: Command[];
+  /**
+   * 1500 while hot (commands in this answer, or a watching browser), else 5000 when the
+   * request said busy, else 15000. In saver mode only commands make it 1500, else 15000.
+   */
   poll_ms: number;
   /**
    * The highest command id this hub has ever issued (0 if none). Ids never restart,
@@ -306,6 +328,14 @@ export interface PollResponse {
    * only when the storage is wiped. A runner that sees it change knows the hub was reset.
    */
   hub_id: string;
+  /**
+   * Unfinished searches (not done, stopped or failed) the runner must already have:
+   * their search.create cmd_id is at or below the request's after_cmd. Oldest first, at
+   * most 200. [] unless the request carried this hub's own hub_id. A runner with no
+   * record of one of them reports it lost (StatusEvent.lost). An older hub sends no
+   * open_ids (read it as []).
+   */
+  open_ids: string[];
 }
 export interface RunnerEventsRequest {
   /** With `rseq` on the events: the hub skips events it already stored for this runner. */

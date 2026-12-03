@@ -608,6 +608,85 @@ def test_error_statuses_in_review_carry_the_searchs_started(corpus, monkeypatch)
     assert last["started"] == s["started"] and "finished" not in last
 
 
+def test_an_edit_back_to_the_stored_spec_is_reported(corpus):
+    """W6: an unusable edit, then an edit back to the spec the runner already has (both
+    saved on the hub before the runner handled the first). The second changes nothing
+    here but still sends the spec event, so the hub clears the "invalid spec" error of
+    the first. Repeating it changes nothing but sends it again (idempotent)."""
+    h = Harness()
+    sid = h.create("w6", mode="full")
+    h.run()
+    s = h.search(sid)
+    assert s["status"] == "review"
+    spec, updated = s["spec"], s["updated"]
+    conn = h.eng._conn()
+    stored = conn.execute("SELECT spec, spec_hash FROM live_searches WHERE id = ?",
+                          (sid,)).fetchone()
+    h.cmd("search.spec", sid, spec={"variants": []})              # unusable
+    assert h.events[-1]["type"] == "status"
+    assert h.events[-1]["data"]["error"].startswith("invalid spec")
+    for _ in range(2):
+        n = len(h.events)
+        h.cmd("search.spec", sid, spec=spec)                      # back to the stored one
+        assert [e["type"] for e in h.events[n:]] == ["spec"]
+        assert h.events[-1]["data"] == {"spec": spec, "seconds": 0}
+    assert tuple(conn.execute("SELECT spec, spec_hash FROM live_searches WHERE id = ?",
+                              (sid,)).fetchone()) == tuple(stored)
+    assert h.search(sid)["updated"] == updated and h.search(sid)["status"] == "review"
+    # a start with the same spec announces nothing but the start
+    n = len(h.events)
+    h.cmd("search.start", sid, spec=spec)
+    assert [e["type"] for e in h.events[n:]] == ["status"]
+    assert h.statuses(sid)[-1] == "queued"
+
+
+def test_lost_text_is_the_hubs_lost_error():
+    """P9: the runner's lost event carries the contract text; the hub (core.ts
+    LOST_ERROR, its fallback) and the page (model.ts LOST_TEXT, tied to LOST_ERROR by
+    live.test.mjs) show the same words."""
+    import re
+    from pathlib import Path
+
+    core = (Path(__file__).resolve().parents[1] / "dashboard/worker/live/core.ts").read_text()
+    m = re.search(r'export const LOST_ERROR =\s*((?:"[^"]*"\s*\+\s*)*"[^"]*");', core)
+    assert m, "LOST_ERROR not found in core.ts"
+    assert E.LOST_TEXT == "".join(re.findall(r'"([^"]*)"', m.group(1)))
+    assert E.LOST_TEXT == ("The runner on your computer has no record of this search (its "
+                           "database was reset or replaced). Results so far are kept; start a "
+                           "new search to read the rest.")
+
+
+def test_commands_for_unknown_searches_report_them_lost(corpus):
+    """P9 (b): an engine serving a hub answers a control, start or spec edit for a
+    search it has no record of with one lost event per search; a delete stays silent.
+    report_lost (poll open_ids) does the same for ids without a row. No event while
+    the outbox still holds events of that search (the hub has not caught up), and
+    none from an engine without a hub (the local CLI)."""
+    h = Harness(hub="https://hub.example", outbox=True)
+    kept = h.create("lostkeep01")
+    h.cmd("search.control", "lost000001", action="resume")
+    h.cmd("search.start", "lost000002", spec={"label": "x"})
+    h.cmd("search.spec", "lost000003", spec={"label": "x"})
+    h.cmd("search.delete", "lost000004")
+    h.eng.outbox_ack(max(e["seq"] for e in h.events if e["seq"] is not None))   # delivered
+    h.cmd("search.control", "lost000001", action="pause")        # once per process
+    lost = [e for e in h.events if e["type"] == "status" and e["data"].get("lost")]
+    assert [e["search_id"] for e in lost] == ["lost000001", "lost000002", "lost000003"]
+    assert all(e["data"] == {"status": "failed", "error": E.LOST_TEXT, "lost": True}
+               and e["seq"] is not None for e in lost)
+    assert h.eng.report_lost([kept, "lost000001", "lost000005", "lost000005"]) == ["lost000005"]
+    # a search deleted here whose events are still in the outbox: the hub catches up first
+    gone = h.create("lostgone01")
+    h.cmd("search.delete", gone)
+    assert h.eng.report_lost([gone]) == []
+    h.eng.outbox_ack(max(e["seq"] for e in h.events if e["seq"] is not None))
+    assert h.eng.report_lost([gone]) == [gone]
+
+    local = Harness()                              # no hub: nothing to report to
+    local.cmd("search.control", "lost000009", action="resume")
+    assert local.events == [] and local.eng.report_lost(["lost000009"]) == []
+
+
 def _rescore_setup(rescore):
     """A full search in review with a spec, and 3 digests requested in it; ``rescore``
     replaces the fake re-score. Returns (harness, search id, logs)."""

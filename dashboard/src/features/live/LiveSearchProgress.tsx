@@ -4,7 +4,8 @@
 // measured by the runner; the only time-based values are elapsed counters and the
 // ETA countdown between progress events. The 1 Hz clock lives in this card only.
 import { useId, useState, type ReactNode } from "react";
-import type { ControlAction, RunnerState, Status } from "../../../shared/live.ts";
+import { Link } from "react-router";
+import type { ControlAction, RunnerState, Search } from "../../../shared/live.ts";
 import { ScoreMeter } from "../../components/ScoreBadge.tsx";
 import { IconWarning } from "../../components/icons.tsx";
 import { cx } from "../../lib/cx.ts";
@@ -12,11 +13,11 @@ import { fmtInt, plural } from "../../lib/format.ts";
 import { SCORE_LABEL } from "../../lib/labels.ts";
 import { fmtClock, fmtElapsed, fmtLeft, useSettledEta } from "./eta.ts";
 import { useNow } from "./hooks.ts";
-import { IconCheck, IconPause, IconPlay, IconRetry, IconStop } from "./icons.tsx";
+import { IconCheck, IconPause, IconPlay, IconRetry, IconStop, IconTrash } from "./icons.tsx";
 import {
-  CORPUS_PAPERS, coverageEstimate, etaHold, etaLeftMs, FULL_SWEEP_TEXT, holdSince, isFinished, isRunning, KIND_TEXT, median, pctDone, PRIOR_BATCH_S,
-  relevantCount, REQUESTED_TEXT, requestedNoteText, retryLine, SCREENING_TIME_LABEL, SCREENING_TIME_NOTE, screeningMs, stageSteps, targetBatches,
-  type ControlRequest, type EtaHold, type SearchView, type StepState,
+  controlButtons, CORPUS_PAPERS, coverageEstimate, etaHold, etaLeftMs, FULL_SWEEP_TEXT, holdSince, isFinished, isLost, isRunning, keptText, KIND_TEXT, lostErrorText, median,
+  pctDone, PRIOR_BATCH_S, relevantCount, REQUESTED_TEXT, requestedNoteText, retryLine, SCREENING_TIME_LABEL, SCREENING_TIME_NOTE, screeningMs, searchAgainHref,
+  stageSteps, targetBatches, type ControlIcon, type ControlRequest, type EtaHold, type SearchView, type StepState,
 } from "./model.ts";
 import type { ViewState } from "./store.ts";
 import { PulseDot } from "./ui.tsx";
@@ -26,14 +27,18 @@ export interface LiveSearchProgressProps {
   runner: RunnerState | null;
   /** the hub's digest queue (GET /state): digests run before search batches */
   digests: { queued: number; running: number } | null;
+  /** the hub saves requests (budget.saver): the runner polls every 15 s */
+  saver: boolean;
   onControl: (action: ControlAction) => void;
   /** action in flight (button spinner) */
   busy: ControlAction | null;
   onReconnect: () => void;
+  /** asks to delete the search (the page confirms first) */
+  onDelete: () => void;
   className?: string;
 }
 
-export function LiveSearchProgress({ vs, runner, digests, onControl, busy, onReconnect, className }: LiveSearchProgressProps) {
+export function LiveSearchProgress({ vs, runner, digests, saver, onControl, busy, onReconnect, onDelete, className }: LiveSearchProgressProps) {
   const headingId = useId();
   const { view } = vs;
   const { search } = view;
@@ -66,7 +71,7 @@ export function LiveSearchProgress({ vs, runner, digests, onControl, busy, onRec
           <p className="mt-0.5 max-w-[78ch] text-[0.8125rem] text-ink-2">{subline(view)}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ControlButtons status={search.status} canContinue={search.can_continue} requested={vs.requested?.action ?? null} busy={busy} onControl={onControl} />
+          <ControlButtons search={search} requested={vs.requested?.action ?? null} busy={busy} onControl={onControl} />
         </div>
       </header>
 
@@ -79,9 +84,9 @@ export function LiveSearchProgress({ vs, runner, digests, onControl, busy, onRec
         <ActivityLines view={view} runner={runner} digests={digests} now={now} typical={typical} />
       </div>
 
-      {vs.requested ? <RequestedNote action={vs.requested.action} runnerOnline={runner?.online ?? true} /> : null}
+      {vs.requested ? <RequestedNote action={vs.requested.action} runnerOnline={runner?.online ?? true} saver={saver} /> : null}
       {vs.retrying ? <ConnectionNote retryAt={vs.retryAt} lastOkAt={vs.lastOkAt} now={now} onReconnect={onReconnect} /> : null}
-      {search.status === "failed" ? <ErrorNote view={view} /> : null}
+      {isLost(search) ? <LostNote view={view} onDelete={onDelete} /> : search.status === "failed" ? <ErrorNote view={view} /> : null}
 
       <footer className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-3 text-xs text-ink-2">
         <span>
@@ -100,6 +105,7 @@ function headline(view: SearchView): string {
   const p = search.progress;
   const pct = pctDone(search.mode, p);
   const n = relevantCount(p);
+  if (isLost(search)) return "The runner lost this search";
   switch (search.status) {
     case "queued": return "Queued";
     case "keyword": return "Finding keyword matches";
@@ -120,6 +126,7 @@ function subline(view: SearchView): ReactNode {
   const total = p?.total_papers || CORPUS_PAPERS;
   const unread = p ? Math.max(0, p.total_papers - p.read_papers) : null;
   const took = screeningMs(search);
+  if (isLost(search)) return "Search again starts a new search with the same words and mode. This one keeps its results until you delete it.";
   switch (search.status) {
     case "queued": return "The runner on your computer picks it up at its next poll. glm takes one request at a time, so it may wait for other work first.";
     case "keyword": return "Instant keyword search (BM25) over titles and abstracts. Keyword matches only order the reading queue; glm decides relevance.";
@@ -142,36 +149,29 @@ function subline(view: SearchView): ReactNode {
 
 // ---------------------------------------------------------------- controls
 
-function ControlButtons({ status, canContinue, requested, busy, onControl }: {
-  status: Status; canContinue: boolean; requested: ControlRequest["action"] | null; busy: ControlAction | null; onControl: (a: ControlAction) => void;
+const CONTROL_ICON: Record<ControlIcon, ReactNode> = {
+  pause: <IconPause size={14} />, play: <IconPlay size={14} />, stop: <IconStop size={14} />, retry: <IconRetry size={14} />,
+};
+
+function ControlButtons({ search, requested, busy, onControl }: {
+  search: Search; requested: ControlRequest["action"] | null; busy: ControlAction | null; onControl: (a: ControlAction) => void;
 }) {
-  const btn = (action: ControlAction, label: string, icon: ReactNode, primary = false, title?: string) => (
-    <button
-      type="button"
-      className={cx("btn", primary && "btn-primary")}
-      onClick={() => onControl(action)}
-      disabled={busy !== null || requested === action}
-      title={title}
-    >
-      {icon} {requested === action ? `${REQUESTED_TEXT[action]}…` : label}
-    </button>
+  return (
+    <>
+      {controlButtons(search).map((b) => (
+        <button
+          key={b.action}
+          type="button"
+          className={cx("btn", b.primary && "btn-primary")}
+          onClick={() => onControl(b.action)}
+          disabled={busy !== null || requested === b.action}
+          title={b.title}
+        >
+          {CONTROL_ICON[b.icon]} {requested === b.action ? `${REQUESTED_TEXT[b.action]}…` : b.label}
+        </button>
+      ))}
+    </>
   );
-  switch (status) {
-    case "queued": case "keyword": case "drafting": case "planning":
-      return btn("stop", "Stop", <IconStop size={14} />, false, "Stop this search; whatever it found is kept");
-    case "scoring":
-      return <>{btn("pause", "Pause", <IconPause size={14} />, false, "glm finishes the batch it is reading, then waits")}{btn("stop", "Stop", <IconStop size={14} />, false, "Stop and keep the results so far")}</>;
-    case "paused":
-      return <>{btn("resume", "Resume", <IconPlay size={14} />, true)}{btn("stop", "Stop", <IconStop size={14} />)}</>;
-    case "stopped":
-      return btn("resume", "Resume", <IconPlay size={14} />, false, "Continue reading from the first unread batch");
-    case "failed":
-      return btn("resume", "Retry", <IconRetry size={14} />, true, "Resume at the first unfinished batch");
-    case "done":
-      return canContinue ? btn("continue_full", "Continue to full screening", <IconPlay size={14} />, true, "Read the rest of the corpus in the same order; no paper is read twice") : null;
-    case "review":
-      return null; // the spec editor owns Start
-  }
 }
 
 // ---------------------------------------------------------------- stepper
@@ -529,11 +529,11 @@ function SlotMeter({ elapsed, expected }: { elapsed: number; expected: number })
 
 // ---------------------------------------------------------------- notes
 
-function RequestedNote({ action, runnerOnline }: { action: ControlRequest["action"]; runnerOnline: boolean }) {
+function RequestedNote({ action, runnerOnline, saver }: { action: ControlRequest["action"]; runnerOnline: boolean; saver: boolean }) {
   return (
     <p role="note" className="mt-3 flex items-center gap-2 rounded-md border border-line bg-subtle px-3 py-2 text-[0.8125rem] text-ink-2">
       <PulseDot />
-      <span>{requestedNoteText(action, runnerOnline)}</span>
+      <span>{requestedNoteText(action, runnerOnline, saver)}</span>
     </p>
   );
 }
@@ -552,15 +552,38 @@ function ConnectionNote({ retryAt, lastOkAt, now, onReconnect }: { retryAt: numb
 }
 
 function ErrorNote({ view }: { view: SearchView }) {
-  const p = view.search.progress;
   return (
     <div role="note" className="mt-3 flex items-start gap-x-3 rounded-md border border-line bg-danger-soft px-3 py-2 text-[0.8125rem] text-ink">
       <IconWarning className="mt-0.5 shrink-0 text-danger" />
       <div className="min-w-0 flex-1">
         <p><span className="font-semibold">The runner stopped this search:</span> {view.search.error || view.activity.message || "no reason was given."}</p>
-        <p className="mt-0.5 text-ink-2">
-          {plural(relevantCount(p), "relevant paper")} from <span className="tnum">{fmtInt(p?.done_batches ?? 0)}</span> batches are kept.
-        </p>
+        <p className="mt-0.5 text-ink-2">{keptText(view.search.progress)}</p>
+      </div>
+    </div>
+  );
+}
+
+/** The runner has no record of this search (docs/live-search.md, lost searches): no Retry; a new search with the same words, or Delete. */
+function LostNote({ view, onDelete }: { view: SearchView; onDelete: () => void }) {
+  const { search } = view;
+  // Icon and text stay side by side; on a narrow screen the buttons wrap below them
+  // (the text keeps at least 16rem instead of being squeezed beside the buttons).
+  return (
+    <div role="note" className="mt-3 flex flex-wrap items-start gap-x-3 gap-y-2 rounded-md border border-line bg-danger-soft px-3 py-2 text-[0.8125rem] text-ink">
+      <div className="flex min-w-0 flex-1 basis-64 items-start gap-x-3">
+        <IconWarning className="mt-0.5 shrink-0 text-danger" />
+        <div className="min-w-0">
+          <p>{lostErrorText(search)}</p>
+          <p className="mt-0.5 text-ink-2">{keptText(search.progress)}</p>
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <Link to={searchAgainHref(search)} className="btn btn-primary h-7" title="A new search with the same words and mode">
+          <IconRetry size={14} /> Search again
+        </Link>
+        <button type="button" className="btn h-7" onClick={onDelete} title="Delete this search and its results (digests are kept)">
+          <IconTrash size={14} /> Delete
+        </button>
       </div>
     </div>
   );

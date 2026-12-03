@@ -13,7 +13,8 @@
 // written once per runner call however many events it carries, and the search list
 // is served from memory (the Durable Object is the only writer). The hub counts the
 // requests it handles per UTC day (persisted every 100 requests or 60 s) and, past
-// SOFT_DAILY, stops keeping the runner hot for watching browsers ("saver" mode).
+// SOFT_DAILY, stops keeping the runner hot for watching browsers and busy-polling for
+// its own work ("saver" mode). The request arithmetic is at SOFT_DAILY.
 //
 // Delivery guarantees towards the runner: command ids only ever increase (a pruned
 // queue keeps its floor in meta), so `max_cmd_id` lets the runner notice a hub whose
@@ -21,7 +22,9 @@
 // a runner has acknowledged (its `after_cmd`, sent with this hub's `hub_id`) is never
 // delivered again, not even to a runner with a fresh database; runner events carry the
 // runner's outbox sequence number (`rseq`) and a per-runner high-water mark makes a
-// resent call harmless.
+// resent call harmless. Because acknowledged commands are not delivered again, each
+// poll answer also lists the unfinished searches the runner must already have
+// (`open_ids`), so a runner whose database was lost or replaced can report them lost.
 import type {
   BudgetState,
   Command,
@@ -117,6 +120,14 @@ export const KEYWORD_PAPERS_MAX = 200;
 export const DIGEST_QUERY_IDS_MAX = 100;
 /** Search ids listed in an events answer's `ignored_ids`. */
 export const IGNORED_IDS_MAX = 200;
+/** Search ids listed in a poll answer's `open_ids`. */
+export const OPEN_IDS_MAX = 200;
+/** Fallback error of a search the runner reported lost without an error text. */
+export const LOST_ERROR =
+  "The runner on your computer has no record of this search (its database was reset or replaced). " +
+  "Results so far are kept; start a new search to read the rest.";
+/** The 409 for resume / start / spec / continue on a lost search. */
+export const LOST_CONFLICT = "The runner no longer has this search; start a new search.";
 /** A runner's own `started` / `finished` further ahead of the hub's clock is not used. */
 export const RUNNER_TIME_AHEAD_MS = 5 * 60_000;
 /** digest_why of a re-score without a usable score when the runner sent no reason. */
@@ -139,6 +150,11 @@ const ACKED_COMMANDS_KEPT = 100;
 
 export const POLL_HOT_MS = 1500;
 export const POLL_COLD_MS = 15000;
+/**
+ * A runner working on a search (poll `busy`) that would poll cold: a control (pause,
+ * stop) reaches it within about 5 s instead of 15 s. Not in saver mode.
+ */
+export const POLL_BUSY_MS = 5000;
 /** A visible-tab request (or any mutation) in this window keeps the runner polling fast. */
 export const HOT_WINDOW_MS = 120_000;
 /** The runner counts as online when it polled within this window. */
@@ -148,9 +164,16 @@ const BROWSER_SAVE_MS = 30_000;
 const RUNNER_SAVE_MS = 20_000;
 /**
  * Requests per UTC day (browser + runner, as the hub counts them) past which the hub
- * saves requests: the runner polls cold even while a browser watches (pending
- * commands still poll hot) and the page slows its event polling. Workers Free allows
- * 100k requests/day.
+ * saves requests: the runner polls cold even while a browser watches or it is busy
+ * (pending commands still poll hot) and the page slows its event polling. Workers Free
+ * allows 100k requests/day.
+ *
+ * Runner polls: cold (15 s) 240/hour, 5,760/day; busy (5 s) 720/hour, 17,280 for a
+ * whole day of work; hot (1.5 s) 2,400/hour. Its event calls follow the batches (a few
+ * per 15-90 s batch). So a runner working all day with nobody watching makes about 25k,
+ * well under this limit; what reaches it is mostly a visible /live page on a running
+ * search (the runner hot, /state every 10 s and events every 3 s: ~4k requests/hour),
+ * after roughly 15 hours of watching.
  */
 export const SOFT_DAILY = 60_000;
 // The day's request count lives in memory and is persisted every 100 requests or
@@ -201,9 +224,22 @@ const SCHEMA = [
      runner_id TEXT PRIMARY KEY, rseq INTEGER NOT NULL, updated TEXT NOT NULL) WITHOUT ROWID`,
 ];
 
+/**
+ * Changes to the tables above after their first version: each runs once, in order, at
+ * start-up (meta "schema" = how many have run), on new and existing storage alike.
+ * Append only; never edit or reorder.
+ */
+const MIGRATIONS = [
+  // the cmd_id of the search's search.create (poll open_ids); NULL for searches made
+  // before this column, which are never listed
+  "ALTER TABLE searches ADD COLUMN create_cmd INTEGER",
+];
+
 interface Entry {
   search: Search;
   n_events: number;
+  /** cmd_id of the search's search.create; null for searches from before it was kept. */
+  create_cmd: number | null;
 }
 
 interface RunnerMeta {
@@ -311,15 +347,28 @@ export class LiveHubCore {
     this.resultsPageMax = Math.max(1, opts.resultsPageMax ?? RESULTS_PAGE_MAX);
     this.resultsPageChars = opts.resultsPageChars ?? RESULTS_PAGE_CHARS;
     for (const stmt of SCHEMA) this.db.all(stmt);
+    this.migrate();
     this.load();
     this.loadBudget();
   }
 
+  private migrate(): void {
+    const raw = this.db.all("SELECT value FROM meta WHERE key = 'schema'")[0]?.value;
+    const done = Number(raw ?? 0) || 0;
+    for (let i = done; i < MIGRATIONS.length; i++) {
+      this.db.transaction(() => {
+        this.db.all(MIGRATIONS[i]);
+        this.setMeta("schema", String(i + 1));
+      });
+    }
+  }
+
   private load(): void {
     this.searches = new Map();
-    for (const r of this.db.all("SELECT n_events, snapshot FROM searches")) {
+    for (const r of this.db.all("SELECT n_events, snapshot, create_cmd FROM searches")) {
       const search = JSON.parse(String(r.snapshot)) as Search;
-      this.searches.set(search.id, { search, n_events: asNumber(r.n_events) });
+      const createCmd = r.create_cmd === null || r.create_cmd === undefined ? null : asNumber(r.create_cmd);
+      this.searches.set(search.id, { search, n_events: asNumber(r.n_events), create_cmd: createCmd });
     }
     const meta = new Map(this.db.all("SELECT key, value FROM meta").map((r) => [String(r.key), String(r.value)]));
     const maxSeq = asNumber(this.db.all("SELECT MAX(seq) AS m FROM events")[0]?.m);
@@ -490,6 +539,7 @@ export class LiveHubCore {
         updated: s.updated,
         error: s.error,
         label: s.spec && typeof s.spec.label === "string" ? s.spec.label : null,
+        ...(s.lost ? { lost: true } : {}),
       }));
     return reply(200, {
       runner: this.runnerState(),
@@ -545,9 +595,10 @@ export class LiveHubCore {
       finished: null,
     };
     const victims = this.retentionVictims(1);
+    let createCmd = 0;
     this.db.transaction(() => {
-      this.writeSearch({ search, n_events: 0 });
-      this.enqueue("search.create", id, { query: q, mode });
+      createCmd = this.enqueue("search.create", id, { query: q, mode });
+      this.writeSearch({ search, n_events: 0, create_cmd: createCmd });
       for (const v of victims) {
         this.deleteRows(v);
         // the runner forgets it too, so it stops spending glm on a search nobody can see
@@ -555,7 +606,7 @@ export class LiveHubCore {
       }
     });
     for (const v of victims) this.searches.delete(v);
-    this.searches.set(id, { search, n_events: 0 });
+    this.searches.set(id, { search, n_events: 0, create_cmd: createCmd });
     return reply(201, { id });
   }
 
@@ -698,29 +749,34 @@ export class LiveHubCore {
   }
 
   private patchSpec(id: string, body: Record<string, unknown>): HubResponse {
-    const { search, n_events } = this.entry(id);
+    const e = this.entry(id);
+    const search = e.search;
+    notLost(search);
     if (search.status !== "review") throw conflict(`The spec can only be edited in review (status is ${search.status}).`);
     const spec = checkSpec(body.spec);
     // the edit replaces the spec an earlier error was about ("invalid spec: ..."); the
     // runner reports again if this one cannot be used either
     const next: Search = { ...search, spec: spec as unknown as Spec, error: null, updated: this.iso() };
-    this.commitSearch({ search: next, n_events }, () => this.enqueue("search.spec", id, { spec }));
+    this.commitSearch({ ...e, search: next }, () => this.enqueue("search.spec", id, { spec }));
     return reply(200, { ok: true });
   }
 
   private start(id: string, body: Record<string, unknown>): HubResponse {
-    const { search, n_events } = this.entry(id);
+    const e = this.entry(id);
+    const search = e.search;
+    notLost(search);
     if (search.status !== "review") throw conflict(`Only a search in review can be started (status is ${search.status}).`);
     const spec = body.spec !== undefined ? (checkSpec(body.spec) as unknown as Spec) : search.spec;
     if (!spec) throw conflict("The spec has not been drafted yet.");
     const next: Search = { ...search, spec, status: "queued", error: null, updated: this.iso() };
-    this.commitSearch({ search: next, n_events }, () => this.enqueue("search.start", id, { spec }));
+    this.commitSearch({ ...e, search: next }, () => this.enqueue("search.start", id, { spec }));
     return reply(200, { ok: true });
   }
 
   private control(id: string, body: Record<string, unknown>): HubResponse {
     const action: ControlAction = oneOf(body.action, ACTIONS, "action");
-    const { search: s, n_events } = this.entry(id);
+    const e = this.entry(id);
+    const s = e.search;
     const ts = this.iso();
     // Optimistic snapshot: the runner confirms with a status event within a poll cycle.
     let next: Search;
@@ -730,6 +786,8 @@ export class LiveHubCore {
         next = { ...s, status: "paused" };
         break;
       case "resume":
+        // no runner would confirm it: the one there is has no record of the search
+        notLost(s);
         // paused, or stopped / failed (Retry): the runner continues at the first unfinished batch
         if (!RESUMABLE.includes(s.status)) throw conflict(`Cannot resume a search that is ${s.status}.`);
         next = { ...s, status: "queued", error: null, finished: null };
@@ -739,12 +797,13 @@ export class LiveHubCore {
         next = { ...s, status: "stopped", finished: ts, can_continue: false };
         break;
       case "continue_full":
+        notLost(s);
         if (!s.can_continue) throw conflict("Only a finished quick search can continue to the full screening.");
         next = { ...s, mode: "full", status: "queued", can_continue: false, finished: null };
         break;
     }
     next.updated = ts;
-    this.commitSearch({ search: next, n_events }, () => this.enqueue("search.control", id, { action }));
+    this.commitSearch({ ...e, search: next }, () => this.enqueue("search.control", id, { action }));
     return reply(200, { ok: true });
   }
 
@@ -856,16 +915,42 @@ export class LiveHubCore {
       });
     this.pruneCommands(this.ackedCmd);
     // pending commands always poll hot (a user action stays responsive); a watching
-    // browser only while the day's requests are under the soft limit
+    // browser only while the day's requests are under the soft limit; a runner at work
+    // polls every 5 s (a control reaches it sooner), also only under the soft limit
     const watched = !this.saver() && this.now() - this.lastBrowserAt < HOT_WINDOW_MS;
     const hot = commands.length > 0 || watched;
+    const pollMs = hot ? POLL_HOT_MS : body.busy && !this.saver() ? POLL_BUSY_MS : POLL_COLD_MS;
     const out: PollResponse = {
       commands,
-      poll_ms: hot ? POLL_HOT_MS : POLL_COLD_MS,
+      poll_ms: pollMs,
       max_cmd_id: this.lastCmd,
       hub_id: this.hubId,
+      // only for a runner that sends this hub's id: another one's cursor counts another
+      // hub's commands, and a runner without one stored has handled none of them yet
+      open_ids: hubId === this.hubId ? this.openIds(after) : [],
     };
     return reply(200, out);
+  }
+
+  /**
+   * Unfinished searches the runner must already have: their search.create is at or
+   * below `handled`, the poll's cursor. A runner without such a search reports it lost.
+   * (A runner with a fresh database, cursor 0, takes max_cmd_id as its cursor when an
+   * answer brings no command, so its next poll lists the searches a runner before it
+   * acknowledged.) Searches from before create_cmd was kept are never listed. Oldest
+   * first, at most OPEN_IDS_MAX.
+   */
+  private openIds(handled: number): string[] {
+    const open: { id: string; cmd: number }[] = [];
+    for (const e of this.searches.values()) {
+      if (e.create_cmd !== null && e.create_cmd <= handled && !FINISHED.includes(e.search.status)) {
+        open.push({ id: e.search.id, cmd: e.create_cmd });
+      }
+    }
+    return open
+      .sort((a, b) => a.cmd - b.cmd)
+      .slice(0, OPEN_IDS_MAX)
+      .map((o) => o.id);
   }
 
   private ingest(body: Record<string, unknown>): HubResponse {
@@ -911,7 +996,7 @@ export class LiveHubCore {
             if (ignoredIds.size < IGNORED_IDS_MAX) ignoredIds.add(ev.search_id);
             continue;
           }
-          e = { search: { ...cur.search }, n_events: cur.n_events };
+          e = { ...cur, search: { ...cur.search } };
           touched.set(ev.search_id, e);
         }
         skipped += this.applyToSearch(e.search, ev, ts);
@@ -1090,8 +1175,9 @@ export class LiveHubCore {
   }
 
   private writeSearch(e: Entry): void {
+    // create_cmd is written with the row and never changes
     this.db.all(
-      `INSERT INTO searches (id, created, status, n_events, snapshot) VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO searches (id, created, status, n_events, snapshot, create_cmd) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET status = excluded.status, n_events = excluded.n_events,
          snapshot = excluded.snapshot`,
       e.search.id,
@@ -1099,6 +1185,7 @@ export class LiveHubCore {
       e.search.status,
       e.n_events,
       JSON.stringify(e.search),
+      e.create_cmd,
     );
   }
 
@@ -1111,7 +1198,8 @@ export class LiveHubCore {
     this.searches.set(e.search.id, e);
   }
 
-  private enqueue(kind: CommandKind, searchId: string | null, payload: Record<string, unknown>): void {
+  /** Queue a command for the runner; returns its cmd_id. */
+  private enqueue(kind: CommandKind, searchId: string | null, payload: Record<string, unknown>): number {
     this.lastCmd += 1;
     this.db.all(
       "INSERT INTO commands (cmd_id, kind, search_id, payload, created) VALUES (?, ?, ?, ?, ?)",
@@ -1121,6 +1209,7 @@ export class LiveHubCore {
       JSON.stringify(payload),
       this.iso(),
     );
+    return this.lastCmd;
   }
 
   private deleteRows(id: string): void {
@@ -1249,6 +1338,7 @@ function checkEvent(ev: unknown, i: number): CheckedEvent {
       oneOf(d.status, STATUSES, field("status"));
       if (d.message !== undefined) text(d.message, field("message"), 4000);
       if (d.error !== undefined && d.error !== null) text(d.error, field("error"), 4000);
+      if (d.lost !== undefined && typeof d.lost !== "boolean") throw bad(`${field("lost")} must be true or false.`);
       break;
     case "spec":
       if (!isObject(d.spec)) throw bad(`${field("spec")} must be an object.`);
@@ -1292,8 +1382,19 @@ function checkEvent(ev: unknown, i: number): CheckedEvent {
   return { rseq, search_id: searchId, type, data: d };
 }
 
+/** A search the runner has no record of cannot run again: refuse with 409. */
+function notLost(s: Search): void {
+  if (s.lost) throw conflict(LOST_CONFLICT);
+}
+
 function applyStatus(s: Search, d: Record<string, unknown>, ts: string): void {
-  const status = d.status as Status;
+  // lost: the runner has no record of the search (its database was reset or replaced).
+  // The search is failed for good; only a later status of the runner's own (it has the
+  // search after all, e.g. its old database came back) takes the mark away.
+  const lost = d.lost === true;
+  if (lost) s.lost = true;
+  else delete s.lost;
+  const status: Status = lost ? "failed" : (d.status as Status);
   s.status = status;
   // The runner's own times when it sends them: exact even when an outbox backlog
   // arrives at once. Otherwise the time the hub received the event.
@@ -1305,6 +1406,7 @@ function applyStatus(s: Search, d: Record<string, unknown>, ts: string): void {
   else if (SCREENING.includes(status) && s.started === null) s.started = ts;
   s.finished = FINISHED.includes(status) ? (runnerTime(d.finished, nowMs) ?? s.finished ?? ts) : null;
   if (typeof d.error === "string" && d.error !== "") s.error = d.error;
+  else if (lost) s.error = LOST_ERROR;
   else if (status === "failed") s.error = optText(d.message, 4000) ?? s.error ?? "The search failed.";
   else if (ACTIVE.includes(status)) s.error = null;
   if (typeof d.can_continue === "boolean") s.can_continue = d.can_continue;

@@ -3,7 +3,7 @@
 ``pm live serve`` talks to the dashboard Worker's ``/live-runner/*`` routes:
 
 * ``POST /live-runner/poll``    ``{runner_id, version, busy, after_cmd, hub_id?}``
-  -> ``{commands, poll_ms, max_cmd_id, hub_id?}``
+  -> ``{commands, poll_ms, max_cmd_id, hub_id?, open_ids?}``
 * ``POST /live-runner/events``  ``{runner_id, events: [{rseq, search_id?, type, data}]}``
   (<= 200) -> ``{ok, last_seq, ignored?, ignored_ids?, duplicates?}``
 * ``PUT  /live-runner/digests/:paper_id``  ``{digest, meta}`` -> ``{ok}``
@@ -172,11 +172,15 @@ class HubClient:
     def poll(self, runner_id: str, version: str, busy: bool, after_cmd: int, *,
              hub_id: Optional[str] = None, retries: Optional[int] = None,
              timeout: Optional[float] = None) -> dict:
-        """``{commands: [...], poll_ms, max_cmd_id, hub_id?}`` (commands with
+        """``{commands: [...], poll_ms, max_cmd_id, hub_id?, open_ids?}`` (commands with
         ``cmd_id > after_cmd``; ``max_cmd_id`` = the highest id the hub ever issued;
-        ``hub_id``, when the hub sends it, changes only when its storage is reset).
+        ``hub_id``, when the hub sends it, changes only when its storage is reset;
+        ``open_ids``: unfinished searches whose ``search.create`` is at or below
+        ``after_cmd``, only for a poll carrying the hub's own ``hub_id``).
         ``hub_id``: the one the runner stored for this hub (omitted when None); the hub
-        takes ``after_cmd`` as an acknowledgement only when it equals its own."""
+        takes ``after_cmd`` as an acknowledgement only when it equals its own.
+        ``busy``: the runner is working on a glm unit or has glm work queued (the hub
+        then answers within about 5 s instead of 15 s)."""
         body: dict[str, Any] = {"runner_id": runner_id, "version": version,
                                 "busy": bool(busy), "after_cmd": int(after_cmd)}
         if hub_id:

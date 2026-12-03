@@ -187,6 +187,11 @@ def get_search(conn, sid: str) -> Optional[dict]:
     return d
 
 
+def search_exists(conn, sid: str) -> bool:
+    """A ``live_searches`` row with this id (any origin)."""
+    return conn.execute("SELECT 1 FROM live_searches WHERE id = ?", (sid,)).fetchone() is not None
+
+
 def update_search(conn, sid: str, *, ts: Optional[float] = None, **fields) -> None:
     """Set columns (``spec``/``keyword_ids`` are JSON-encoded); bumps ``updated``."""
     if not fields:
@@ -425,6 +430,12 @@ def outbox_pending(conn, *, limit: int = 200) -> list[dict]:
 def outbox_ack(conn, upto_seq: int) -> int:
     """Delete delivered events with seq <= ``upto_seq``; returns rows removed."""
     return conn.execute("DELETE FROM live_outbox WHERE seq <= ?", (int(upto_seq),)).rowcount
+
+
+def outbox_has_search(conn, sid: str) -> bool:
+    """Undelivered events of this search are waiting in the outbox."""
+    return conn.execute("SELECT 1 FROM live_outbox WHERE search_id = ? LIMIT 1",
+                        (sid,)).fetchone() is not None
 
 
 def outbox_count(conn) -> int:

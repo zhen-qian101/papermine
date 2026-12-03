@@ -23,7 +23,7 @@ from papermine import __version__, cli
 from papermine.commands import live as live_cmd
 from papermine.live import fake, store
 from papermine.live import runner as R
-from papermine.live.engine import Engine
+from papermine.live.engine import LOST_TEXT, Engine
 from papermine.live.hub_client import (HubAuthError, HubClient, HubConfigError,
                                        HubProtocolError, HubUnavailable, hub_base)
 from papermine.store import db
@@ -34,6 +34,7 @@ HUB_ID = re.compile(r"[A-Za-z0-9-]{1,64}")      # what the real hub accepts back
 EVENT_TYPES = {"status", "keyword_results", "spec", "plan", "batch_started", "batch_done",
                "batch_retry", "batch_failed", "progress", "digest_status", "rescored",
                "waiting_slot"}
+FINISHED = ("done", "stopped", "failed")
 
 
 # ------------------------------------------------------------------ fake hub
@@ -51,6 +52,17 @@ class FakeHub:
     ``delays`` (path -> seconds to wait before answering, one per request; a long one
     is a hub that hangs, until :meth:`close`). :meth:`reset` wipes its storage (a new
     Durable Object).
+
+    Searches (P9): ``searches`` holds the hub's snapshot per search id
+    (``{status, create_cmd, lost, error}``): a ``search.create`` command records its
+    ``cmd_id`` as ``create_cmd`` (None: a search from before the hub recorded it),
+    ``search.delete`` drops it, and ``status`` events update it (``lost: true`` marks it
+    lost; ``lost`` must be a boolean when present, else 400 like the real hub). Every
+    poll answer carries ``open_ids``: the searches not done/stopped/failed whose
+    ``create_cmd`` is set and <= the poll's ``after_cmd`` (oldest ``create_cmd`` first),
+    only when the poll carries this hub's own ``hub_id`` (else ``[]``); at most 200.
+    An older hub (``hub_id`` None, or ``send_open_ids`` False) sends none.
+    ``open_ids_override``: answer these whatever the poll (a hub that misbehaves).
 
     Like the real hub (core.ts poll) it keeps an acknowledged-command floor
     (``acked``): a poll's ``after_cmd`` raises it only when the poll carries this
@@ -76,6 +88,9 @@ class FakeHub:
         self.acked = 0                         # the real hub's cmd_acked
         self.forget: set[str] = set()
         self.send_ignored_ids = True
+        self.searches: dict[str, dict] = {}    # P9: the hub's snapshot per search id
+        self.send_open_ids = True
+        self.open_ids_override: list | None = None
         self.redirect_to: str | None = None
         self.commands: list[dict] = []
         self.events: list[dict] = []
@@ -147,6 +162,7 @@ class FakeHub:
             self.commands.clear()
             self.events.clear()
             self.marks.clear()
+            self.searches.clear()
             self.acked = 0
             self.hub_id = hub_id
 
@@ -157,7 +173,21 @@ class FakeHub:
             if sid:
                 cmd["search_id"] = sid
             self.commands.append(cmd)
+            if kind == "search.create" and sid:
+                self.searches[sid] = {"status": "queued", "create_cmd": cid, "lost": False,
+                                      "error": None}
+            elif kind == "search.delete":
+                self.searches.pop(sid, None)
             return cid
+
+    def open_ids(self, body: dict) -> list[str]:
+        """P9 (a): what the real hub answers in ``open_ids`` (caller holds the lock)."""
+        if body.get("hub_id") != self.hub_id:
+            return []
+        listed = [(s["create_cmd"], sid) for sid, s in self.searches.items()
+                  if s["status"] not in FINISHED and s["create_cmd"] is not None
+                  and s["create_cmd"] <= body["after_cmd"]]
+        return [sid for _, sid in sorted(listed)][:200]          # oldest create first
 
     def of(self, type_: str, sid: str | None = None) -> list:
         with self.lock:
@@ -197,6 +227,10 @@ class FakeHub:
                     out["max_cmd_id"] = last
                 if self.hub_id is not None:
                     out["hub_id"] = self.hub_id
+                    if self.send_open_ids:
+                        out["open_ids"] = (list(self.open_ids_override)
+                                           if self.open_ids_override is not None
+                                           else self.open_ids(body))
                 return 200, out, {}
             if method == "POST" and path == "/live-runner/events":
                 self.event_calls += 1
@@ -210,6 +244,9 @@ class FakeHub:
                 for i, ev in enumerate(evs):         # all or nothing, like the real hub
                     if ev.get("type") not in EVENT_TYPES or not isinstance(ev.get("data"), dict):
                         return 400, {"error": f"events[{i}] is invalid."}, {}
+                    if ev["type"] == "status" and "lost" in ev["data"] \
+                            and not isinstance(ev["data"]["lost"], bool):
+                        return 400, {"error": f"events[{i}].data.lost must be a boolean."}, {}
                 self.event_bodies.append(body)
                 rid = body.get("runner_id")
                 mark = self.marks.get(rid, 0) if rid else 0
@@ -226,6 +263,14 @@ class FakeHub:
                         ignored.append(ev["search_id"])
                         continue
                     self.events.append({"seq": len(self.events) + 1, **ev})
+                    snap = self.searches.get(ev.get("search_id"))
+                    if snap is not None and ev["type"] == "status":
+                        d = ev["data"]
+                        snap["status"] = d["status"]
+                        snap["error"] = d.get("error") or (None if d["status"] != "failed"
+                                                           else snap["error"])
+                        if d.get("lost") is True:
+                            snap["lost"] = True
                 if rid:
                     self.marks[rid] = mark
                 self.duplicates += dups
@@ -660,6 +705,172 @@ def test_ignored_ids_are_capped(corpus, hub, monkeypatch):
     r.engine.close()
 
 
+# ------------------------------------------------------------------ lost searches (P9)
+def _lost_events(hub: FakeHub) -> list[tuple[str, dict]]:
+    with hub.lock:
+        return [(e["search_id"], e["data"]) for e in hub.events
+                if e["type"] == "status" and e["data"].get("lost") is True]
+
+
+def _legacy_search(hub: FakeHub, sid: str, status: str = "scoring") -> None:
+    """A search the hub made before it recorded create_cmd: never in open_ids."""
+    with hub.lock:
+        hub.searches[sid] = {"status": status, "create_cmd": None, "lost": False, "error": None}
+
+
+def test_a_fresh_database_reports_the_hubs_old_unfinished_searches_lost(corpus, hub):
+    """P9: the runner's database was lost (or replaced) after an earlier one handled and
+    acknowledged commands 1..7. The hub never delivers those again, so the new runner
+    would leave their searches "running" on the page for ever. Its first poll has no
+    hub_id (open_ids []) and gets no command: the cursor moves up to max_cmd_id, so the
+    next poll lists the old unfinished searches, and each gets exactly one lost event.
+    Finished ones, one from before create_cmd and the runner's own search get none."""
+    old = {"hubSearchOld00001": "scoring", "hubSearchOld00002": "review",
+           "hubSearchOld00003": "paused", "hubSearchOld00004": "queued",
+           "hubSearchOld00005": "done", "hubSearchOld00006": "stopped",
+           "hubSearchOld00007": "failed"}
+    for sid, st in old.items():
+        hub.add_command("search.create", sid, query="claim verification", mode="quick")
+        hub.searches[sid]["status"] = st
+    hub.acked = 7                                 # handled by the lost database
+    legacy = "hubSearchLegacy01"
+    _legacy_search(hub, legacy)
+    open_old = sorted(sid for sid, st in old.items() if st not in FINISHED)
+
+    r = make_runner(hub)
+    r.run_once()
+    assert "hub_id" not in hub.polls[-1] and hub.polls[-1]["after_cmd"] == 0
+    assert r.cursor == 7 and _lost_events(hub) == []      # nothing new: cursor = max_cmd_id
+    hub.add_command("search.create", SID, query="speech recognition", mode="quick")
+    r.poll_once()                                 # after_cmd 7: the old ones are listed
+    assert hub.polls[-1]["after_cmd"] == 7 and hub.polls[-1]["hub_id"] == hub.hub_id
+    assert r.cursor == 8 and local_search(SID) is not None
+    r.poll_once()                                 # listed again (not delivered yet) + SID
+    assert hub.polls[-1]["after_cmd"] == 8
+    r.flush_events()
+    lost = _lost_events(hub)
+    assert sorted(sid for sid, _ in lost) == open_old              # exactly one each
+    assert all(d == {"status": "failed", "error": LOST_TEXT, "lost": True} for _, d in lost)
+    assert all(hub.searches[sid]["status"] == "failed" and hub.searches[sid]["lost"]
+               for sid in open_old)
+    assert hub.searches[legacy]["status"] == "scoring" and not hub.searches[legacy]["lost"]
+    assert hub.searches[SID]["status"] not in FINISHED            # the runner's own search
+    assert any(f"marked lost: {', '.join(open_old)}" in x for x in r.logs)
+    r.poll_once()                                 # finished on the hub: no longer listed
+    r.flush_events()
+    assert len(_lost_events(hub)) == len(open_old)
+    r.engine.close()
+
+    r2 = make_runner(hub)                         # a restart reports nothing again
+    r2.run_once()
+    assert len(_lost_events(hub)) == len(open_old)
+    r2.engine.close()
+
+
+def test_cursor_moves_to_max_cmd_id_only_after_an_empty_answer(corpus, hub):
+    """The cursor jumps to max_cmd_id only when an answer brings no command: after a
+    full page (100 commands) the rest are still waiting, and skipping to max_cmd_id
+    would lose them."""
+    for i in range(149):
+        hub.add_command("search.delete", f"hubSearchNone{i:04d}")   # silent no-ops
+    hub.add_command("search.create", SID, query="claim verification", mode="quick")
+    r = make_runner(hub)
+    r.startup()
+    assert r.poll_once() == R.CFG.live.poll_ms_min    # a full page: poll again at once
+    assert r.cursor == 100 and local_search(SID) is None
+    r.poll_once()
+    assert r.cursor == 150 and local_search(SID) is not None
+    r.engine.close()
+
+
+def test_once_polls_are_never_busy(corpus, hub):
+    """`pm live serve --once` runs no glm worker, so its poll never says busy, even with
+    glm work queued (a draft) from an earlier run."""
+    hub.add_command("search.create", SID, query="claim verification", mode="quick")
+    r = make_runner(hub)
+    r.run_once()                                  # keyword list; the draft is queued
+    r.engine.close()
+    r2 = make_runner(hub)                         # a second `--once` on the same database
+    assert r2.engine.has_glm_work()
+    r2.run_once()
+    assert hub.polls[-1]["busy"] is False and local_search(SID)["status"] == "drafting"
+    r2.engine.close()
+
+
+def test_a_command_for_a_search_this_runner_does_not_have_reports_it_lost(corpus, hub):
+    """P9: a control, start or spec edit naming a search the runner has no record of
+    gets the lost event (else a Resume would be ignored silently); once per search per
+    process. A delete of an unknown search stays a silent no-op."""
+    gone = [f"hubSearchGone{i:04d}" for i in range(4)]
+    for sid in gone:
+        _legacy_search(hub, sid, "paused")
+    r = make_runner(hub)
+    r.run_once()
+    hub.add_command("search.control", gone[0], action="resume")
+    hub.add_command("search.start", gone[1], spec={"label": "x"})
+    hub.add_command("search.spec", gone[2], spec={"label": "x"})
+    hub.add_command("search.delete", gone[3])
+    hub.add_command("search.control", gone[0], action="stop")    # the same search again
+    r.poll_once()
+    r.flush_events()
+    assert r.cursor == 5
+    assert [sid for sid, _ in _lost_events(hub)] == gone[:3]
+    assert all(d == {"status": "failed", "error": LOST_TEXT, "lost": True}
+               for _, d in _lost_events(hub))
+    assert [hub.searches[sid]["status"] for sid in gone[:3]] == ["failed"] * 3
+    with hub.lock:
+        assert not [e for e in hub.events if e["search_id"] == gone[3]]
+    # delivered; then the user pauses it on the page anyway (the hub allows pause, stop and
+    # delete): open again, listed, and paused again here: no second lost event
+    hub.searches[gone[0]].update(status="paused", create_cmd=1)
+    hub.add_command("search.control", gone[0], action="pause")
+    r.poll_once()
+    r.poll_once()
+    r.flush_events()
+    assert r.outbox_count() == 0 and [sid for sid, _ in _lost_events(hub)] == gone[:3]
+    r.engine.close()
+
+
+def test_no_lost_event_from_an_answer_discarded_as_a_hub_reset(corpus, hub):
+    """P9: open_ids of an answer the runner discards as a hub reset are not looked at
+    (the cursor it was asked with belongs to the old hub)."""
+    hub.add_command("search.create", SID, query="claim verification", mode="quick")
+    r = make_runner(hub)
+    r.run_once()
+    r.poll_once()
+    assert r.cursor == 1 and hub.polls[-1]["hub_id"] == "hub-0000-aaaa"
+    hub.reset("hub-0000-bbbb")
+    other = "hubSearchOther001"
+    _legacy_search(hub, other)
+    hub.open_ids_override = [other]               # listed even though the hub_id differs
+    assert r.poll_once() == R.CFG.live.poll_ms_min
+    assert any("looks reset" in x for x in r.logs) and r.cursor == 0
+    r.flush_events()
+    assert _lost_events(hub) == [] and local_search(SID)["status"] == "stopped"
+    hub.open_ids_override = None
+    r.poll_once()                                 # cursor 0: nothing listed by the new hub
+    r.flush_events()
+    assert _lost_events(hub) == []
+    r.engine.close()
+
+
+def test_older_hubs_and_odd_open_ids(corpus, hub):
+    """No open_ids (a hub from before P9): nothing happens. Ids that are not strings or
+    not search ids are skipped; at most MAX_OPEN_IDS are taken from one answer."""
+    r = make_runner(hub)
+    r.run_once()
+    hub.send_open_ids = False
+    r.poll_once()
+    hub.send_open_ids = True
+    good = [f"hubSearchOdd{i:05d}" for i in range(R.MAX_OPEN_IDS + 1)]
+    hub.open_ids_override = [None, 7, "", "bad id!", "x" * 65] + good
+    r.poll_once()
+    r.flush_events()
+    lost = [sid for sid, _ in _lost_events(hub)]
+    assert lost == good[:R.MAX_OPEN_IDS - 5]
+    r.engine.close()
+
+
 def test_events_carry_rseq_and_a_resent_chunk_is_stored_once(corpus, hub):
     r = make_runner(hub, events_per_call=3)
     conn = db.connect()
@@ -766,6 +977,87 @@ def test_busy_flag_and_poll_interval_clamp(corpus, hub):
     assert r.clamp_poll_ms(10**9) == 1000 and r.clamp_poll_ms("x") == 1000
     assert r.clamp_poll_ms(None) == 1000 and r.clamp_poll_ms(500) == 500
     r.engine.close()
+
+
+def test_busy_while_glm_work_is_queued_or_running(corpus, hub):
+    """P10: polls say busy while a glm unit runs or glm work is queued (a draft, a
+    digest, a pending batch), read from the local DB: also before the glm worker has
+    started (the first poll after a restart) and between two units. Not for a search
+    in review, paused or done, nor in `--once` (no glm worker runs)."""
+    hub.add_command("search.create", SID, query="claim verification", mode="quick")
+    r = make_runner(hub)
+    r.run_once()                                  # keyword list; the draft is queued
+    assert local_search(SID)["status"] == "drafting" and hub.polls[-1]["busy"] is False
+    r.engine.close()
+
+    r2 = make_runner(hub)                         # `pm live serve` after a restart
+    r2.startup()
+    r2.first_poll()                               # before the glm worker starts
+    assert hub.polls[-1]["busy"] is True
+    eng = r2.engine
+    assert eng.run_one_glm_task() is True         # the draft
+    eng.run_keyword_jobs()                        # the plan
+    assert local_search(SID)["status"] == "scoring"
+    r2.poll_once()
+    assert hub.polls[-1]["busy"] is True          # between two units
+    hub.add_command("search.control", SID, action="pause")
+    r2.poll_once()
+    assert local_search(SID)["status"] == "paused"
+    r2.poll_once()
+    assert hub.polls[-1]["busy"] is False
+    hub.add_command("search.control", SID, action="resume")
+    r2.poll_once()
+    while eng.run_one_glm_task():
+        pass
+    assert local_search(SID)["status"] == "done"
+    r2.poll_once()
+    assert hub.polls[-1]["busy"] is False
+    hub.add_command("digest.request", SID, paper_ids=["test:0001"], search_id=SID)
+    r2.poll_once()                                # handles the request: a digest is queued
+    r2.poll_once()
+    assert hub.polls[-1]["busy"] is True
+    r2.request_stop()
+    assert r2.busy is False                       # stopping: no new glm unit
+    r2.engine.close()
+
+
+def test_busy_holds_from_one_glm_unit_to_the_next_in_threads(corpus, hub, monkeypatch):
+    """Sampled when each glm unit ends (the glm worker thread): busy while the search
+    still has batches to read, not once it is done. The plan takes a moment, so the
+    glm worker sleeps between the draft and the first batch."""
+    real_plan = R.Engine._build_plan
+
+    def slow_plan(self, sid, s):
+        time.sleep(0.3)
+        return real_plan(self, sid, s)
+
+    monkeypatch.setattr(R.Engine, "_build_plan", slow_plan)
+    hub.add_command("search.create", SID, query="claim verification", mode="quick")
+    r = make_runner(hub)
+    samples: list[tuple[str, bool]] = []
+
+    class Probe(threading.Event):
+        def clear(self):
+            super().clear()
+            conn = db.connect()
+            try:
+                st = conn.execute("SELECT status FROM live_searches WHERE id = ?",
+                                  (SID,)).fetchone()[0]
+            finally:
+                conn.close()
+            samples.append((st, r.busy))
+
+    r.engine._busy = Probe()
+    r.startup()
+    r.start()
+    try:
+        assert wait_for(lambda: "done" in hub.statuses(SID)), r.logs
+    finally:
+        r.request_stop()
+        assert r.wait(20)
+    batches = [(st, busy) for st, busy in samples if st in ("scoring", "done")]
+    assert [st for st, _ in batches] == ["scoring", "scoring", "done"]
+    assert [busy for _, busy in batches] == [True, True, False]
 
 
 # ------------------------------------------------------------------ stop / abandon

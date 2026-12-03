@@ -6,13 +6,18 @@
 // (review) -> planning -> scoring with the same events the runner emits, about ten
 // times faster than glm (one batch every ~2.5 s). Papers, authors and venues are
 // synthetic (titles are built from the query words); urls point at example.org.
-// Add ?mock_offline=1 to the page URL to see the runner-offline state.
+// Add ?mock_offline=1 to the page URL to see the runner-offline state, ?mock_lost=1 for
+// the runner losing its searches (docs/live-search.md, lost searches: its database was reset): every search it has
+// not finished turns failed with `lost: true`, and a paused full screening is seeded for it.
 import type {
   BatchKind, ControlAction, DigestStatus, LiveEvent, LiveEventType, Mode, PaperMeta, Progress, Result, Search, SearchSummary, Spec,
 } from "../../../shared/live.ts";
 import { LiveApiError, type LiveApi } from "./client.ts";
+import { LOST_TEXT } from "./model.ts";
 
 const BATCH_MS = 2500;
+/** The hub's 409 reason for resume, continue, start and spec edits on a lost search. */
+const LOST_CONFLICT = "The runner no longer has this search; start a new search.";
 const TOTAL_PAPERS = 57_899;
 const TOTAL_BATCHES = 865;
 const QUICK_BATCHES = 12;
@@ -287,6 +292,7 @@ function digestDoc(id: string, d: MockDigest): Record<string, unknown> {
 
 function seed(): void {
   if (searches.size) return;
+  if (new URLSearchParams(location.search).has("mock_lost")) seedPaused();
   const q = "evaluating retrieval-augmented generation";
   const m = newSearch(q, "quick", Date.now() - 50 * 60_000);
   m.keyword = m.pool.slice(0, 30);
@@ -303,6 +309,31 @@ function seed(): void {
   if (top) {
     digests.set(top.paper.id, { status: "done", level: "fulltext", updated: iso(), searchId: m.search.id, paper: top.paper });
     m.results.set(top.paper.id, { ...top, digest_score: top.score, digest_why: "The full text confirms the abstract: the topic is the main contribution." });
+  }
+}
+
+/** A full screening paused at batch 40, for mock_lost to lose. */
+function seedPaused(): void {
+  const m = newSearch("scientific claim verification with tables and charts", "full", Date.now() - 3 * 3600_000);
+  m.keyword = m.pool.slice(0, 30);
+  m.search.spec = makeSpec(m.search.query);
+  m.search.progress = emptyProgress("full");
+  m.search.started = iso(Date.now() - 3 * 3600_000 + 60_000);
+  const before = events.length;
+  for (let no = 1; no <= 40; no++) finishBatch(m, no, kindOf(no), kindOf(no) === "title" ? 120 : 60, false);
+  events.length = before;
+  m.search.status = "paused";
+}
+
+/** mock_lost: the runner reports every search it has not finished as lost (docs/live-search.md, lost searches), like after a database reset. */
+function loseOpenSearches(): void {
+  for (const m of searches.values()) {
+    const s = m.search;
+    if (s.lost || s.status === "done" || s.status === "stopped" || s.status === "failed") continue;
+    if (m.timer) clearTimeout(m.timer);
+    m.timer = null;
+    m.search = { ...s, status: "failed", error: LOST_TEXT, lost: true, can_continue: false, updated: iso(), finished: iso() };
+    emit(s.id, "status", { status: "failed", error: LOST_TEXT, lost: true });
   }
 }
 
@@ -323,6 +354,7 @@ function newSearch(query: string, mode: Mode, created = Date.now()): MockSearch 
 const summary = (m: MockSearch): SearchSummary => ({
   id: m.search.id, query: m.search.query, mode: m.search.mode, status: m.search.status, progress: m.search.progress, can_continue: m.search.can_continue,
   created: m.search.created, updated: m.search.updated, error: m.search.error, label: m.search.spec?.label ?? null,
+  ...(m.search.lost ? { lost: true } : {}),
 });
 
 function get(id: string): MockSearch {
@@ -340,6 +372,7 @@ export function createMockApi(): LiveApi {
       const params = new URLSearchParams(location.search);
       const offline = params.has("mock_offline");
       const saver = params.has("mock_saver");
+      if (params.has("mock_lost")) loseOpenSearches();
       const all = [...searches.values()].sort((a, b) => b.search.created.localeCompare(a.search.created));
       const busy = all.some((m) => m.search.status === "scoring" || m.search.status === "drafting");
       const queued = [...digests.values()].filter((d) => d.status === "queued").length;
@@ -384,6 +417,7 @@ export function createMockApi(): LiveApi {
     patchSpec: (id, spec) => {
       try {
         const m = get(id);
+        if (m.search.lost) throw new LiveApiError("conflict", 409, LOST_CONFLICT);
         if (m.search.status !== "review") throw new LiveApiError("conflict", 409, "The spec can only change during review.");
         m.search.spec = spec;
         emit(id, "spec", { spec, seconds: 0 });
@@ -393,6 +427,7 @@ export function createMockApi(): LiveApi {
     start: (id, spec) => {
       try {
         const m = get(id);
+        if (m.search.lost) throw new LiveApiError("conflict", 409, LOST_CONFLICT);
         if (m.search.status !== "review") throw new LiveApiError("conflict", 409, "Only a search in review can start.");
         if (spec) m.search.spec = spec;
         setStatus(m, "queued");
@@ -404,9 +439,10 @@ export function createMockApi(): LiveApi {
       try {
         const m = get(id);
         const s = m.search.status;
+        if (m.search.lost && (action === "resume" || action === "continue_full")) throw new LiveApiError("conflict", 409, LOST_CONFLICT);
         if (action === "pause" && s === "scoring") m.pauseRequested = true;
         else if (action === "stop" && s === "scoring") m.stopRequested = true;
-        else if (action === "stop" && s !== "done" && s !== "stopped") { if (m.timer) clearTimeout(m.timer); setStatus(m, "stopped"); }
+        else if (action === "stop" && s !== "done" && s !== "stopped" && s !== "failed") { if (m.timer) clearTimeout(m.timer); setStatus(m, "stopped"); }
         else if (action === "resume" && (s === "paused" || s === "stopped" || s === "failed")) { setStatus(m, "scoring"); after(m, 1500, () => nextBatch(m)); }
         else if (action === "continue_full" && s === "done" && m.search.mode === "quick") {
           m.search.mode = "full";

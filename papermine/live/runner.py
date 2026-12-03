@@ -19,6 +19,15 @@ The runner only makes outbound requests (no inbound port, no tunnel). Threads:
   (``ignored_ids`` of an events call: deleted there) is stopped the same way, so
   it stops using glm. Searches of another hub URL sharing the database, and those
   made before searches recorded their hub, are never stopped this way.
+  The other way round, searches the hub still shows as unfinished but this runner
+  has no record of (``open_ids`` of a poll answer, or a control, start or spec edit
+  naming them: its database was lost or replaced) get one ``status`` event
+  ``failed`` with ``lost: true`` (:meth:`Engine.report_lost`). An answer without
+  new commands moves the cursor up to ``max_cmd_id`` (every command up to it was
+  handled, here or by an earlier database), so a runner with a fresh database
+  learns of those searches on its next poll. Each poll says ``busy`` while the glm
+  worker runs a unit (or waits for the shared slot) or has glm work queued, so the
+  hub answers it sooner while a search runs.
   It uploads finished digests (``PUT /live-runner/digests/:id``) and flushes the
   event outbox (``live_outbox``) in chunks of <= 200 events (and < 1 MB). Each
   event carries its outbox ``seq`` as ``rseq`` with the call's ``runner_id``, so
@@ -59,6 +68,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import sqlite3
 import sys
@@ -90,6 +100,8 @@ STOP_TIMEOUT_S = 10.0              # per hub request while stopping (one attempt
 ABANDON_EXIT_S = 2.0               # after a second signal, exit even if a request hangs
 STOPPING_IDLE_S = 0.5              # transport wake-up while waiting for the glm unit
 MAX_IGNORED_IDS = 200              # search ids taken from one events answer
+MAX_OPEN_IDS = 200                 # search ids taken from one poll answer (hub limit)
+SEARCH_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 KV_RUNNER_ID = "runner_id"
 KV_CURSOR = "after_cmd"            # one cursor per hub: "after_cmd@<hub origin>"
@@ -155,7 +167,7 @@ class Runner:
         self._done = threading.Event()        # transport finished (final flush done)
         self._threads: list[threading.Thread] = []
         self._glm_thread: Optional[threading.Thread] = None
-        self._glm_pending = False             # the glm worker found work on its last turn
+        self._once = False                    # `--once`: no glm worker
         self.fatal: Optional[str] = None      # auth/config failure: exit code 1
         # transport timers (monotonic seconds)
         self._next_poll = 0.0
@@ -190,9 +202,17 @@ class Runner:
 
     @property
     def busy(self) -> bool:
-        """A glm unit is running, or the glm worker has more queued."""
-        glm_alive = self._glm_thread is not None and self._glm_thread.is_alive()
-        return self.engine.busy or (glm_alive and self._glm_pending)
+        """What polls send as ``busy``: a glm unit is running (or waiting for the shared
+        glm slot), or glm work is queued for the glm worker (a spec draft, a digest or
+        re-score, a pending batch of a scoring search). Read from the local DB, so it
+        holds between two units, before the glm worker has started (the first poll)
+        and while the worker sleeps. False while stopping and in ``--once`` (no glm
+        worker runs). The hub answers a busy runner's polls within about 5 s."""
+        if self.engine.busy:
+            return True
+        if self._once or self._stopping.is_set():
+            return False
+        return self.engine.has_glm_work()
 
     def outbox_count(self) -> int:
         """Events waiting for the hub (for log lines)."""
@@ -326,9 +346,33 @@ class Runner:
             self._cmd_failures.pop(cid, None)
             self._set_cursor(cid)
             cursor = cid
+        max_cmd = resp.get("max_cmd_id")
+        if isinstance(raw, list) and not raw and isinstance(max_cmd, int) \
+                and not isinstance(max_cmd, bool) and max_cmd > cursor:
+            # No command above max(after_cmd, the hub's acknowledged id): every command up
+            # to max_cmd_id was handled, here or by a runner database before this one (a
+            # fresh database starts at 0). Taking it as the cursor lets the next poll ask
+            # for the searches those commands created (open_ids) and acknowledges nothing
+            # new. Not after a reset (returned above) nor a malformed answer.
+            self._set_cursor(max_cmd)
+        self._report_lost(resp.get("open_ids"))
         if len(commands) >= COMMANDS_PER_POLL:
             return CFG.live.poll_ms_min        # a full page: more are waiting
         return self.clamp_poll_ms(resp.get("poll_ms"))
+
+    def _report_lost(self, raw: Any) -> None:
+        """``open_ids`` of a poll answer handled as usual (never one discarded as a hub
+        reset): searches the hub shows as unfinished whose ``search.create`` was at or
+        below this poll's cursor. Each one this runner has no record of gets the lost
+        event (once per process)."""
+        if not isinstance(raw, list):
+            return                             # an older hub
+        ids = [x for x in raw[:MAX_OPEN_IDS] if isinstance(x, str) and SEARCH_ID_RE.fullmatch(x)]
+        lost = self.engine.report_lost(ids) if ids else []
+        if lost:
+            self._log(f"the hub shows {len(lost)} unfinished search(es) this runner has no "
+                      f"record of (its database was reset or replaced?); marked lost: "
+                      f"{', '.join(lost[:10])}" + (" ..." if len(lost) > 10 else ""))
 
     def upload_digests(self, *, retries: Optional[int] = None,
                        timeout: Optional[float] = None) -> int:
@@ -433,6 +477,7 @@ class Runner:
     def run_once(self) -> dict:
         """``pm live serve --once``: start-up, one poll, the fast (no-glm) jobs,
         digest uploads and an outbox flush. Raises :class:`HubError`."""
+        self._once = True                     # no glm worker runs: polls are not busy
         resumed = self.startup()
         self.poll_once()
         fast = self.engine.run_keyword_jobs()
@@ -493,11 +538,9 @@ class Runner:
                     self._log(f"glm worker error: {_reason(e)}; retrying in 10 s")
                     ran = False
                     self._stopping.wait(10.0)
-                self._glm_pending = ran
                 if not ran:
                     self.engine.glm_wake.wait(self.idle_s)
         finally:
-            self._glm_pending = False
             self.engine.close()
             self._wake.set()
 

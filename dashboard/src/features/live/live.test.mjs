@@ -9,10 +9,11 @@ import { httpApi, LiveApiError, liveHeaders, readJson, scholarHref, VISIBLE_HEAD
 import { fmtLeft, settleEta } from "./eta.ts";
 import { milestone, tabPrefix } from "./hooks.ts";
 import {
-  answersRequest, applyEvents, cleanSpec, controlErrorText, coverageEstimate, coverageNotes, DIGEST_SECONDS, digestRescore, etaHold, etaLeftMs, holdSince, isSaving,
-  keywordRowNote, MAX_RESULT_PAGES, NO_DIGEST_SCORE_TEXT, normCheck, parseDigest, passiveStatePoll, pctDone, primarySearch, rankedRows, readState,
-  refreshFromSnapshot, requestedNoteText, retryLine, RUNNER_SLOW_POLL_S, SCREENING_TIME_LABEL, SCREENING_TIME_NOTE, screeningMs, searchPollDelay, settleRequest,
-  specDraftOnUpdate, specProblems, stageSteps, stallMs, targetBatches, variantId, viewFromSnapshot, withResultPages, withStatusSeqs,
+  answersRequest, applyEvents, cleanSpec, controlButtons, controlDelayText, controlErrorText, coverageEstimate, coverageNotes, DIGEST_SECONDS, digestRescore, etaHold,
+  etaLeftMs, holdSince, isLost, isSaving, keptText, keywordRowNote, LOST_TEXT, lostErrorText, MAX_QUERY_CHARS, MAX_RESULT_PAGES, NO_DIGEST_SCORE_TEXT, normCheck, parseDigest,
+  passiveStatePoll, pctDone, primarySearch, rankedRows, readState, refreshFromSnapshot, requestedNoteText, retryLine, RUNNER_BUSY_POLL_S, RUNNER_SLOW_POLL_S,
+  SCREENING_TIME_LABEL, SCREENING_TIME_NOTE, screeningMs, searchAgainFrom, searchAgainHref, searchPollDelay, settleRequest, specDraftOnUpdate, specProblems,
+  stageSteps, stallMs, summaryError, targetBatches, variantId, viewFromSnapshot, withResultPages, withStatusSeqs,
 } from "./model.ts";
 
 const NOW = Date.parse("2026-12-03T12:00:00Z");
@@ -452,6 +453,17 @@ test("spec editor: the first re-read after Save may already be the runner's norm
   assert.match(editor, /setSent\(clean\); await onSave\(clean\)/);
 });
 
+test("spec view: the guard copy follows the scoring prompt (needed for 2 and 3; adjacent work can score 1)", () => {
+  // papermine/live/score.py tells glm the guard is necessary for scores 2 and 3 only
+  const score = readFileSync(new URL("../../../../papermine/live/score.py", import.meta.url), "utf8");
+  assert.match(score, /GUARD \(necessary for scores 2 and 3\)/);
+  assert.match(score, /Give 1 to ADJACENT work even when it\s+fails the guard/);
+  const view = readFileSync(new URL("./SpecView.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(view, /any score/, "the guard no longer has to hold for a score of 1");
+  assert.match(view, /<Def term="Guard \(must hold for a score of 2 or 3\)">/);
+  assert.match(view, /<Field label="Guard" hint="Must hold for a score of 2 or 3\. Adjacent work that fails it can still score 1\.">/);
+});
+
 test("time left: on hold while nothing reads the search, never down to 'under a minute' on its own", () => {
   const p = progress({ quick_batches: null, done_batches: 300, eta_s: 600 });
   const at = (o) => etaHold({ runnerOnline: true, waitingSlot: false, digestsBusy: false, reading: false, sinceProgressMs: 10_000, typicalBatchS: 30, ...o });
@@ -577,26 +589,38 @@ test("digest time: 1–2.5 min (measured 80–150 s, median ~88 s), and every me
   assert.doesNotMatch(list, /1–1\.5 min/);
 });
 
-test("requested note: a pause or stop reaches the runner in seconds; a batch in flight finishes first", () => {
-  // the runner polls every 15 s while no visible /live page watched it in the last 2 min, and in saver mode
+test("requested note: a few seconds while the page is open, ~5 s while the runner works, up to 15 s idle; a batch in flight finishes first", () => {
+  // the runner polls every 1.5 s while a visible /live page watched it in the last 2 min, else
+  // every 5 s while it works on a search (POLL_BUSY_MS) and 15 s when idle; always 15 s in saver mode
+  assert.equal(RUNNER_BUSY_POLL_S, 5);
   assert.equal(RUNNER_SLOW_POLL_S, 15);
+  const delay = "The runner gets it in a few seconds while this page is open, within about 5 s while it is working on a search, and up to 15 s when it is idle.";
+  assert.equal(controlDelayText(), delay);
+  assert.equal(controlDelayText(true), "The hub is saving requests today, so the runner gets it within 15 s.");
   for (const a of ["pause", "stop"]) {
     const t = requestedNoteText(a, true);
-    assert.doesNotMatch(t, /35 s|between glm calls/, a);
-    assert.match(t, /The runner gets it within 15 s, usually a few seconds\./, a);
-    assert.match(t, /batch finishes first: usually under a minute, about 3 min/, a);
+    assert.doesNotMatch(t, /35 s|between glm calls|within 15 s, usually/, a);
+    assert.ok(t.includes(delay), a);
+    assert.match(t, /A batch already being read for this search finishes first: usually under a minute, about 3 min/, a);
     assert.match(t, /only waiting for glm, it stops waiting at once/, a);
+    assert.match(requestedNoteText(a, true, true), /saving requests today, so the runner gets it within 15 s\. A batch already being read/, a);
   }
-  assert.match(requestedNoteText("pause", true), /^Pause requested\./);
-  const resume = requestedNoteText("resume", true);
-  assert.match(resume, /^Resume requested\. The runner gets it within 15 s, usually a few seconds; glm starts on it/);
-  assert.doesNotMatch(resume, /finishes first/);
+  assert.match(requestedNoteText("pause", true), /^Pause requested\. The runner gets it in a few seconds/);
+  for (const a of ["resume", "continue_full", "start"]) {
+    const t = requestedNoteText(a, true);
+    assert.ok(t.includes(delay), a);
+    assert.match(t, /A batch or digest already being read finishes first; then glm starts on it\.$/, a);
+  }
+  assert.match(requestedNoteText("resume", true), /^Resume requested\. The runner gets it in a few seconds while this page is open/);
   assert.match(requestedNoteText("continue_full", false), /^Full screening requested\. The runner is offline: the request waits in the hub/);
-  // the card shows this text, and no copy of its own
+  assert.equal(requestedNoteText("pause", false, true), requestedNoteText("pause", false), "offline: the hub holds it, whatever the poll rate");
+  // the card shows this text with the hub's saver flag, and no copy of its own
   const card = readFileSync(new URL("./LiveSearchProgress.tsx", import.meta.url), "utf8");
-  assert.match(card, /\{requestedNoteText\(action, runnerOnline\)\}/);
-  assert.match(card, /<RequestedNote action=\{vs\.requested\.action\} runnerOnline=\{runner\?\.online \?\? true\} \/>/);
-  assert.doesNotMatch(card, /35 s|between glm calls|within a few seconds/);
+  assert.match(card, /\{requestedNoteText\(action, runnerOnline, saver\)\}/);
+  assert.match(card, /<RequestedNote action=\{vs\.requested\.action\} runnerOnline=\{runner\?\.online \?\? true\} saver=\{saver\} \/>/);
+  assert.doesNotMatch(card, /35 s|between glm calls|within a few seconds|within 15 s/);
+  const route = readFileSync(new URL("../../routes/Live.tsx", import.meta.url), "utf8");
+  assert.match(route, /saver=\{isSaving\(snap\.state\)\}/);
 });
 
 test("a re-read snapshot that already holds the runner's status event answers the control", () => {
@@ -701,4 +725,175 @@ test("results pages merge into the snapshot by paper id, a later page winning", 
   assert.equal(merged.results_next, null);
   assert.equal(merged.last_seq, 9);
   assert.equal(MAX_RESULT_PAGES, 20);
+});
+
+// ---------------------------------------------------------------- a search the runner lost (P9)
+
+test("lost search: the runner's lost status marks the view, a later status without the mark clears it", () => {
+  assert.equal(LOST_TEXT, "The runner on your computer has no record of this search (its database was reset or replaced). Results so far are kept; start a new search to read the rest.");
+  const v0 = viewFromSnapshot({ search: search({ status: "paused", progress: progress({ done_batches: 40 }) }), results: [result("a", 3, 1)], keyword: [], last_seq: 30 }, NOW);
+  assert.equal(isLost(v0.search), false);
+  const v1 = applyEvents(v0, [ev(31, "status", { status: "failed", error: LOST_TEXT, lost: true })], NOW).view;
+  assert.equal(v1.search.status, "failed");
+  assert.equal(v1.search.lost, true);
+  assert.equal(isLost(v1.search), true);
+  assert.equal(v1.search.error, LOST_TEXT);
+  assert.equal(v1.stale, true, "re-read the snapshot, which carries lost: true");
+  assert.equal(v1.results.a.score, 3, "results so far are kept");
+  // the snapshot is authoritative
+  const v2 = refreshFromSnapshot(v1, { search: search({ status: "failed", error: LOST_TEXT, lost: true }), results: [result("a", 3, 1)], keyword: [], last_seq: 31 }, NOW);
+  assert.equal(isLost(v2.search), true);
+  // a status without the mark: the runner has the search after all (the hub drops the mark too)
+  const v3 = applyEvents(v2, [ev(32, "status", { status: "scoring" })], NOW).view;
+  assert.equal(isLost(v3.search), false);
+  assert.equal("lost" in v3.search, false);
+  // only a real true marks it
+  for (const lost of [false, "true", 1, null]) {
+    assert.equal(isLost(applyEvents(v0, [ev(31, "status", { status: "failed", error: "x", lost })], NOW).view.search), false, String(lost));
+    assert.equal(isLost({ status: "failed", lost }), false, `isLost(${String(lost)})`);
+    assert.equal(summaryError({ status: "failed", error: "x", lost }), "x", `summaryError(${String(lost)})`);
+  }
+  // like the hub (worker/live/core.ts applyStatus): a lost event leaves the search failed,
+  // with the runner's words or LOST_TEXT, whatever status it names
+  const odd = applyEvents(v0, [ev(31, "status", { status: "paused", lost: true })], NOW).view;
+  assert.equal(odd.search.status, "failed");
+  assert.equal(odd.search.error, LOST_TEXT);
+  assert.equal(odd.search.can_continue, false);
+  assert.ok(odd.search.finished, "a failed search has ended");
+  assert.equal(odd.statusSeqs.failed, 31);
+  assert.equal(odd.statusSeqs.paused, undefined, "a lost event never answers a pause as paused");
+  assert.equal(odd.stale, true);
+  assert.equal(applyEvents(v0, [ev(31, "status", { status: "failed", error: "", lost: true })], NOW).view.search.error, LOST_TEXT);
+  assert.deepEqual(withStatusSeqs(v0, [ev(31, "status", { status: "paused", lost: true })], 30, 31).statusSeqs, { ...v0.statusSeqs, failed: 31 });
+  assert.equal(lostErrorText({ error: null }), LOST_TEXT);
+  assert.equal(lostErrorText({ error: "  " }), LOST_TEXT);
+  assert.equal(lostErrorText({ error: "its database was replaced" }), "its database was replaced");
+});
+
+test("lost search: no Retry or Resume; other searches keep their controls", () => {
+  const actions = (s) => controlButtons(s).map((b) => `${b.action}:${b.label}`).join(" ");
+  assert.equal(actions({ status: "failed", can_continue: false }), "resume:Retry");
+  assert.equal(actions({ status: "failed", can_continue: false, lost: true }), "");
+  // lost is failed on the hub; the view never offers a resume for it, whatever the status
+  for (const status of ["paused", "stopped", "scoring", "queued", "done"]) assert.equal(actions({ status, can_continue: true, lost: true }), "", status);
+  assert.equal(actions({ status: "paused", can_continue: false }), "resume:Resume stop:Stop");
+  assert.equal(actions({ status: "scoring", can_continue: false }), "pause:Pause stop:Stop");
+  assert.equal(actions({ status: "stopped", can_continue: false }), "resume:Resume");
+  assert.equal(actions({ status: "done", can_continue: true }), "continue_full:Continue to full screening");
+  assert.equal(actions({ status: "done", can_continue: false }), "");
+  assert.equal(actions({ status: "review", can_continue: false }), "");
+  for (const status of ["queued", "keyword", "drafting", "planning"]) assert.equal(actions({ status, can_continue: false }), "stop:Stop", status);
+  assert.deepEqual(controlButtons({ status: "failed", can_continue: false }).map((b) => [b.icon, b.primary]), [["retry", true]]);
+});
+
+test("lost search: Search again fills the form with the same words and mode", () => {
+  const words = "claims & tables: \"charts\" 100% über alles?";
+  for (const mode of ["quick", "full"]) {
+    const href = searchAgainHref({ query: words, mode });
+    assert.match(href, /^\/live\?q=/);
+    assert.doesNotMatch(href, /[?&]id=/, "a new search, not the lost one");
+    assert.deepEqual(searchAgainFrom(new URL(href, "https://x.example").searchParams), { query: words, mode });
+  }
+  assert.equal(searchAgainFrom(new URLSearchParams("")), null);
+  assert.equal(searchAgainFrom(new URLSearchParams("q=%20%20&mode=full")), null);
+  assert.deepEqual(searchAgainFrom(new URLSearchParams("q=tool+agents&mode=bogus")), { query: "tool agents", mode: "quick" });
+  assert.deepEqual(searchAgainFrom(new URLSearchParams("q=tool+agents")), { query: "tool agents", mode: "quick" });
+  assert.equal(searchAgainFrom(new URLSearchParams({ q: "x".repeat(900) })).query.length, MAX_QUERY_CHARS);
+  // the recent list says it in a few words instead of cutting the runner's sentence
+  assert.equal(summaryError({ status: "failed", error: LOST_TEXT, lost: true }), "The runner lost this search");
+  assert.equal(summaryError({ status: "failed", error: "x".repeat(100) }), "x".repeat(80));
+  assert.equal(summaryError({ status: "done", error: null }), null);
+});
+
+test("lost search wiring: the card shows the error with Search again and Delete; the form takes the words and mode", () => {
+  const card = readFileSync(new URL("./LiveSearchProgress.tsx", import.meta.url), "utf8");
+  assert.match(card, /\{isLost\(search\) \? <LostNote view=\{view\} onDelete=\{onDelete\} \/> : search\.status === "failed" \? <ErrorNote/);
+  // icon and text side by side in a row that keeps 16rem; the buttons wrap below it on a
+  // phone instead of squeezing the text to one word per line (measured: 33 px at 375 px)
+  assert.match(card, /<div className="flex min-w-0 flex-1 basis-64 items-start gap-x-3">\s*<IconWarning className="mt-0\.5 shrink-0 text-danger" \/>\s*<div className="min-w-0">\s*<p>\{lostErrorText\(search\)\}<\/p>\s*<p className="mt-0\.5 text-ink-2">\{keptText\(search\.progress\)\}<\/p>\s*<\/div>\s*<\/div>\s*<div className="flex shrink-0 flex-wrap items-center gap-2">/);
+  assert.match(card, /<p className="mt-0\.5 text-ink-2">\{keptText\(view\.search\.progress\)\}<\/p>/, "the failed note says what is kept the same way");
+  assert.doesNotMatch(card, /batches are kept/);
+  assert.match(card, /<Link to=\{searchAgainHref\(search\)\}[^>]*>\s*<IconRetry size=\{14\} \/> Search again\s*<\/Link>/);
+  assert.match(card, /onClick=\{onDelete\}[^>]*>\s*<IconTrash size=\{14\} \/> Delete/);
+  assert.match(card, /controlButtons\(search\)\.map/);
+  assert.match(card, /if \(isLost\(search\)\) return "The runner lost this search";/);
+  // the subline of a lost search must not fall through to the failed one ("Retry resumes ..."):
+  // there is no Retry, and the hub refuses to resume it
+  assert.match(card, /took = screeningMs\(search\);\s*if \(isLost\(search\)\) return "Search again starts a new search with the same words and mode\. This one keeps its results until you delete it\.";\s*switch \(search\.status\)/);
+  const route = readFileSync(new URL("../../routes/Live.tsx", import.meta.url), "utf8");
+  assert.match(route, /again=\{searchAgainFrom\(sp\)\}/);
+  assert.match(route, /<SearchForm key=\{again \? `\$\{again\.mode\}:\$\{again\.query\}` : ""\} initial=\{again\}/);
+  assert.match(route, /onDelete=\{\(\) => setConfirmDelete\(true\)\}/);
+  // the recent list shows summaryError, not the runner's sentence cut at 80 characters
+  const recent = readFileSync(new URL("./RecentSearches.tsx", import.meta.url), "utf8");
+  assert.match(recent, /const error = summaryError\(s\);/);
+  assert.match(recent, /\{error \? <span className="text-danger"> · \{error\}<\/span> : null\}/);
+  assert.doesNotMatch(recent, /s\.error/);
+  const form = readFileSync(new URL("./SearchForm.tsx", import.meta.url), "utf8");
+  assert.match(form, /useState\(initial\?\.query \?\? ""\)/);
+  assert.match(form, /const primary: Mode = initial\?\.mode \?\? "quick";/);
+  assert.match(form, /void go\(primary\)/);
+  assert.match(form, /type=\{mode === primary \? "submit" : "button"\}/);
+  // filled in from Search again: focused, and one line saying where the words came from
+  assert.match(form, /autoFocus=\{initial !== null\}/);
+  assert.match(form, /\{initial \? <p className="mt-2 text-xs text-ink-2">Filled in from an earlier search \(\{MODE_LABEL\[initial\.mode\]\}\)\. Check the words, then start it\.<\/p> : null\}/);
+});
+
+test("what a failed or lost search keeps: counted words, nothing to keep said plainly", () => {
+  assert.equal(keptText(null), "No batches were read, so there are no results.");
+  assert.equal(keptText(progress()), "No batches were read, so there are no results.");
+  assert.equal(keptText(progress({ done_batches: 1, relevant: { 1: 0, 2: 0, 3: 1 } })), "1 relevant paper from 1 batch is kept.");
+  assert.equal(keptText(progress({ done_batches: 40, relevant: { 1: 10, 2: 20, 3: 30 } })), "60 relevant papers from 40 batches are kept.");
+  assert.equal(keptText(progress({ done_batches: 1200, relevant: { 1: 1500, 2: 0, 3: 0 } })), "1,500 relevant papers from 1,200 batches are kept.");
+  assert.equal(keptText(progress({ done_batches: 3 })), "No relevant paper in 3 batches.");
+  assert.equal(keptText(progress({ done_batches: 1 })), "No relevant paper in 1 batch.");
+});
+
+test("dev mock (?mock_lost=1): loses the open search the way the runner reports it; the hub's 409 for resume, continue, start and spec", async (t) => {
+  const hub = await import("../../../worker/live/core.ts");
+  const had = Object.getOwnPropertyDescriptor(globalThis, "location");
+  globalThis.location = { search: "?mock_lost=1" };
+  let api = null;
+  t.after(async () => {
+    // deleting every search clears the mock's timers, so a search it wrongly resumed cannot keep the test process alive
+    if (api) for (const s of (await api.state()).searches) await api.remove(s.id);
+    if (had) Object.defineProperty(globalThis, "location", had);
+    else delete globalThis.location;
+  });
+  const { createMockApi } = await import("./mockApi.ts");
+  api = createMockApi();
+  const state = await api.state();
+  const lost = state.searches.filter((s) => s.lost === true);
+  assert.equal(lost.length, 1, "the seeded paused full screening is lost; the finished quick search is not");
+  assert.equal(lost[0].status, "failed");
+  assert.equal(lost[0].error, LOST_TEXT);
+  assert.ok(state.searches.some((s) => s.status === "done" && !("lost" in s)));
+  const { events } = await api.events(lost[0].id, 0);
+  assert.deepEqual(events.filter((e) => e.type === "status").map((e) => e.data), [{ status: "failed", error: LOST_TEXT, lost: true }]);
+  const snap = await api.search(lost[0].id);
+  assert.equal(snap.search.lost, true);
+  const refused = async (call) => {
+    const e = await call().then(() => null, (err) => err);
+    assert.ok(e, "refused");
+    return `${e.status} ${e.message}`;
+  };
+  const conflict = `409 ${hub.LOST_CONFLICT}`;
+  assert.equal(await refused(() => api.start(lost[0].id)), conflict, "start");
+  assert.equal(await refused(() => api.control(lost[0].id, "resume")), conflict, "resume");
+  assert.equal(await refused(() => api.control(lost[0].id, "continue_full")), conflict, "continue_full");
+  assert.equal(await refused(() => api.patchSpec(lost[0].id, snap.search.spec)), conflict, "spec");
+  // as on the hub: stop is refused because a failed search has already ended; delete works
+  assert.equal(await refused(() => api.control(lost[0].id, "stop")), "409 Cannot stop a search that is failed.");
+  await api.remove(lost[0].id);
+  assert.equal((await api.state()).searches.some((s) => s.id === lost[0].id), false);
+});
+
+test("the page's poll and lost texts match the hub's (worker/live/core.ts)", async () => {
+  const hub = await import("../../../worker/live/core.ts");
+  assert.equal(RUNNER_BUSY_POLL_S * 1000, hub.POLL_BUSY_MS);
+  assert.equal(RUNNER_SLOW_POLL_S * 1000, hub.POLL_COLD_MS);
+  assert.ok(hub.POLL_HOT_MS <= 2000, "hot polling is what 'a few seconds while this page is open' means");
+  assert.equal(LOST_TEXT, hub.LOST_ERROR);
+  const mock = readFileSync(new URL("./mockApi.ts", import.meta.url), "utf8");
+  assert.ok(mock.includes(`const LOST_CONFLICT = "${hub.LOST_CONFLICT}";`), "the dev mock refuses with the hub's words");
 });

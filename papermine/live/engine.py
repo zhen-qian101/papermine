@@ -38,6 +38,11 @@ and its result is kept. A failed batch stays pending and is retried after
 the others; 5 consecutive failures (3 for a spec draft) → ``failed`` with the
 error (``resume`` retries).
 
+A hub search this engine has no record of (its database was lost or replaced) is
+reported once with a ``status`` event ``failed`` + ``lost: true`` (:data:`LOST_TEXT`)
+when a control, start or spec edit names it, or when the runner's poll lists it as
+unfinished (:meth:`Engine.report_lost`); a delete of it is a silent no-op.
+
 glm priority (one unit per :meth:`run_one_glm_task` call, FIFO within a level):
 1. spec drafts; 2. digests and their re-scores; 3. quick-search batches;
 4. full-screening batches. The next unit is chosen from the DB state on every
@@ -94,6 +99,9 @@ SLOT_EVENT_AFTER_S = 2.0       # first waiting_slot event after this wait
 SLOT_EVENT_EVERY_S = 15.0
 QUERY_MAX = 500
 NO_DIGEST_SCORE = "glm gave no usable score from the digest"
+# docs §4.2 "Searches this runner has no record of": the error of the lost event
+LOST_TEXT = ("The runner on your computer has no record of this search (its database was "
+             "reset or replaced). Results so far are kept; start a new search to read the rest.")
 _AUTO = object()
 
 
@@ -284,6 +292,8 @@ class Engine:
         # write (e.g. a locked DB): it is queued again (see _requeue_stale_*).
         self._planning_now: set[str] = set()
         self._digesting_now: set[int] = set()
+        # hub searches reported lost by this process (at most one lost event per id)
+        self._lost_sent: set[str] = set()
 
     # -------------------------------------------------------------- plumbing
     def _conn(self) -> sqlite3.Connection:
@@ -422,12 +432,21 @@ class Engine:
     def _cmd_spec(self, sid: Optional[str], p: dict) -> None:
         with self._tx() as (conn, ev):
             s = self._own(conn, sid)
-            if s is None or s["status"] != "review":
+            if s is None:
+                self._unknown(conn, ev, sid, "search.spec")
                 return
-            self._set_spec(conn, ev, s, p.get("spec"))
+            if s["status"] != "review":
+                return
+            self._set_spec(conn, ev, s, p.get("spec"), report_same=True)
 
-    def _set_spec(self, conn, ev, s: dict, raw: Any) -> bool:
-        """Validate and store a user-edited spec; False (and an error event) if unusable."""
+    def _set_spec(self, conn, ev, s: dict, raw: Any, *, report_same: bool = False) -> bool:
+        """Validate and store a user-edited spec; False (and an error event) if unusable.
+
+        The ``spec`` event goes out when the spec changed, and with ``report_same`` (an
+        edit, ``search.spec``) also when it equals the stored one: the hub clears an
+        "invalid spec" error of an earlier edit on it, so an unusable edit followed by an
+        edit back to the spec the runner already has leaves no stale error. Repeating it
+        changes nothing."""
         try:
             spec = normalize_spec(raw)
         except ValueError as e:
@@ -435,16 +454,21 @@ class Engine:
                                                                "error": f"invalid spec: {e}"}))
             return False
         h = spec_hash(spec)
-        if h != s.get("spec_hash"):
+        changed = h != s.get("spec_hash")
+        if changed:
             store.update_search(conn, s["id"], spec=spec, spec_hash=h, ts=self._clock())
             s.update(spec=spec, spec_hash=h)
+        if changed or report_same:
             self._emit(conn, ev, s["id"], "spec", {"spec": spec, "seconds": 0})
         return True
 
     def _cmd_start(self, sid: Optional[str], p: dict) -> None:
         with self._tx() as (conn, ev):
             s = self._own(conn, sid)
-            if s is None or s["status"] != "review":
+            if s is None:
+                self._unknown(conn, ev, sid, "search.start")
+                return
+            if s["status"] != "review":
                 return
             if p.get("spec") is not None and not self._set_spec(conn, ev, s, p["spec"]):
                 return
@@ -456,14 +480,48 @@ class Engine:
 
     def _cmd_delete(self, sid: Optional[str], p: dict) -> None:
         with self._tx() as (conn, ev):
-            if self._own(conn, sid) is not None:
+            if self._own(conn, sid) is not None:   # an unknown search: a silent no-op
                 store.delete_search(conn, sid)
+
+    def _unknown(self, conn, ev, sid: Optional[str], what: str) -> None:
+        """A command names a search this engine does not have: report it lost."""
+        if self._lost(conn, ev, sid):
+            self._log(f"{sid}: {what} for a search this runner has no record of; "
+                      "reported it lost to the hub")
+
+    def _lost(self, conn, ev, sid: Optional[str]) -> bool:
+        """A hub search this runner has no record of (no ``live_searches`` row: its
+        database was lost or replaced, or the search's ``search.create`` was skipped):
+        emit ONE ``status`` event ``{status: "failed", error: LOST_TEXT, lost: true}`` so
+        the hub stops showing it as running. Only for an engine serving a hub; at most
+        once per id per process, and not while the outbox still holds events of that id
+        (the hub has not caught up yet: e.g. the final status of a search pruned here,
+        or a lost event of an earlier run). Returns True if it emitted the event."""
+        if not self.hub or not sid or sid in self._lost_sent:
+            return False
+        if store.search_exists(conn, sid) or store.outbox_has_search(conn, sid):
+            return False
+        self._lost_sent.add(sid)
+        self._emit(conn, ev, sid, "status", {"status": "failed", "error": LOST_TEXT,
+                                             "lost": True})
+        return True
+
+    def report_lost(self, ids: Iterable[str]) -> list[str]:
+        """The hub lists these searches as unfinished (poll ``open_ids``): emit the lost
+        event (see :meth:`_lost`) for each one this runner has no record of. Returns
+        the ids reported."""
+        want = [sid for sid in dict.fromkeys(ids) if sid and sid not in self._lost_sent]
+        if not want or not self.hub:
+            return []
+        with self._tx() as (conn, ev):
+            return [sid for sid in want if self._lost(conn, ev, sid)]
 
     def _cmd_control(self, sid: Optional[str], p: dict) -> None:
         action = p.get("action")
         with self._tx() as (conn, ev):
             s = self._own(conn, sid)
             if s is None:
+                self._unknown(conn, ev, sid, f"search.control {action}")
                 return
             if action == "pause":
                 self._pause(conn, ev, s)
@@ -726,6 +784,8 @@ class Engine:
         return None
 
     def has_glm_work(self) -> bool:
+        """A glm unit is waiting to run: a spec draft, a digest or re-score, or a
+        pending batch of a scoring search (what :meth:`run_one_glm_task` would run)."""
         return self.next_glm_task() is not None
 
     def has_fast_work(self) -> bool:

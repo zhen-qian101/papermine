@@ -8,6 +8,12 @@ const RUNNING: ReadonlySet<Status> = new Set<Status>(["queued", "keyword", "draf
 const FINISHED: ReadonlySet<Status> = new Set<Status>(["done", "stopped", "failed"]);
 export const isRunning = (s: Status): boolean => RUNNING.has(s);
 export const isFinished = (s: Status): boolean => FINISHED.has(s);
+/**
+ * The hub marked the search lost: the runner has no record of it (its database was reset
+ * or replaced; docs/live-search.md, lost searches). Status is failed and the results are kept, but it cannot run
+ * again: the hub answers 409 to resume and start.
+ */
+export const isLost = (s: { status: Status; lost?: boolean | null }): boolean => s.lost === true;
 
 export const STATUS_LABEL: Record<Status, string> = {
   queued: "Queued",
@@ -68,6 +74,12 @@ export function primarySearch(searches: readonly SearchSummary[]): SearchSummary
 }
 
 export const summaryLabel = (s: Pick<SearchSummary, "label" | "query">): string => s.label?.trim() || s.query;
+
+/** The error a list line shows (cut at 80 characters); a lost search says so in a few words. */
+export function summaryError(s: Pick<SearchSummary, "status" | "error" | "lost">): string | null {
+  if (isLost(s)) return "The runner lost this search";
+  return s.error ? s.error.slice(0, 80) : null;
+}
 
 /** The page of one search: /live?id=<id> (URL state, so it survives reloads and can be shared). */
 export const liveHref = (id: string): string => `/live?id=${encodeURIComponent(id)}`;
