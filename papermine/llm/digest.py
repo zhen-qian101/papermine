@@ -805,6 +805,26 @@ _TOKEN = re.compile(r"\d+|[^\W\d]+")
 # ("1,234", "1,234.5"), a decimal (".5", "0.50") or an integer; not part of a dotted
 # version ("3.1.3"), a comma list ("1,2,3") or a word ("gpt4", "7b").
 _NUMBER = re.compile(r"(?<![\w.,])(?:(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?|\.(\d+))(?!\w|[.,]\d)")
+# A number after one of these words is a label or a version, not a value: _number_value
+# keeps its trailing zeros ("Section 3.10" is not "Section 3.1", "PyTorch 1.10" not "1.1").
+# Not "tasks", "items": "tasks (62.20%)" is a value.
+_LABEL_WORDS = frozenset("""
+    § section sections sec secs sect chapter chapters chap ch table tables tab figure figures
+    fig figs appendix appendices eq eqs equation equations version versions ver v release
+    python pytorch torch tensorflow cuda numpy arxiv algorithm algorithms alg theorem
+    theorems thm lemma lemmas definition definitions def corollary proposition prop
+    step stage layer line item task
+""".split())
+_EQUATION_WORDS = frozenset(("eq", "eqs", "equation", "equations"))
+# The word right before a number, with at most two spaces, points or tildes between them
+# ("sec. 3.10", "§3.10", "table~3.10"); a bracket only after an equation word
+# ("eq. (3.10)"; "tasks (62.20%)" is a value).
+_WORD_BEFORE = re.compile(r"(?<!\w)(\w+|§)[ .~]{0,2}(\(?)$")
+# A number "0.x" or ".x", or one followed by "%", "±" or another number (a table row,
+# an axis: "full task .640 .626", "layer 0.40 0.5"), is a value even after a label word.
+_VALUE_AFTER = re.compile(r" ?[%±]| [-+]?\.?\d")
+# An arXiv id ("2401.12340") or a DOI prefix ("10.1080/"): an id, not a value.
+_NUMBER_ID = re.compile(r"(?:\d\d(?:0[1-9]|1[0-2])\.\d{4,5}|10\.\d{4,9}(?=/))(?!\d)")
 
 APPROX_SHARE = 0.9             # share of quote words that must align (_token_match)
 APPROX_MIN_TOKENS = 4          # words
@@ -832,9 +852,27 @@ def _number_value(m: re.Match) -> str:
     """A :data:`_NUMBER` match written by value: no thousands separators, a leading
     zero, no trailing zeros after the decimal point ("1,234" -> "1234", ".5" -> "0.5",
     "0.50" -> "0.5"). A decimal keeps one digit ("4.00" -> "4.0"): "4" is a cut of
-    "4.0", as "72" is of "72.45"."""
+    "4.0", as "72" is of "72.45". A label, version or id keeps its trailing zeros
+    (:func:`_is_label`)."""
     whole, frac = (m[1].replace(",", ""), m[2]) if m[1] else ("0", m[3])
-    return whole if frac is None else f"{whole}.{frac.rstrip('0') or '0'}"
+    if frac is None:
+        return whole
+    if frac.endswith("0") and not _is_label(m):
+        frac = frac.rstrip("0") or "0"
+    return f"{whole}.{frac}"
+
+
+def _is_label(m: re.Match) -> bool:
+    """Is the :data:`_NUMBER` match a label, version or id rather than a value: after
+    a :data:`_LABEL_WORDS` word ("section 3.10", "pytorch 1.10", "eq. (3.10)") or
+    shaped like an id (:data:`_NUMBER_ID`: "arxiv:2401.12340", "10.1080/")? Not "0.x"
+    or a number in a table row (:data:`_VALUE_AFTER`)."""
+    if _NUMBER_ID.match(m.string, m.start()):
+        return True
+    if m[1] in (None, "0") or _VALUE_AFTER.match(m.string, m.end()):
+        return False
+    w = _WORD_BEFORE.search(m.string, max(0, m.start() - 24), m.start())
+    return w is not None and w[1] in (_EQUATION_WORDS if w[2] else _LABEL_WORDS)
 
 
 def _soft_space(m: re.Match) -> str:

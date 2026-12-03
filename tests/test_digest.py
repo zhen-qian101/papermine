@@ -249,6 +249,68 @@ def test_check_quote_trailing_zero_in_a_long_quote():
     assert dg.check_quote(LONG.replace("31.2", "31.21"), NUMBERS) == "missing"
 
 
+@pytest.mark.parametrize("quote, src", [
+    ("as shown in Section 3.1 of the paper", "as shown in Section 3.10 of the paper"),
+    ("as shown in Section 3.10 of the paper", "as shown in Section 3.1 of the paper"),
+    ("as derived in Sec. 3.1 of the paper", "as derived in Sec. 3.10 of the paper"),
+    ("details are in §3.1 of the appendix", "details are in §3.10 of the appendix"),
+    ("follows from Eq. (2.1) and the bound", "follows from Eq. (2.10) and the bound"),
+    ("listed in Table~4.1 of the paper", "listed in Table~4.10 of the paper"),
+    ("we use PyTorch 1.1 for all runs", "we use PyTorch 1.10 for all runs"),
+    ("all code runs on Python 3.1 only", "all code runs on Python 3.10 only"),
+    ("we report version 2.1 of the tool", "we report version 2.10 of the tool"),
+    ("listed as arXiv:2401.1234 in the index", "listed as arXiv:2401.12340 in the index"),
+    ("see abs/2401.1234 for the full text", "see abs/2401.12340 for the full text"),
+    ("see doi.org/10.108/abc for the data", "see doi.org/10.1080/abc for the data"),
+])
+def test_check_quote_label_numbers_keep_trailing_zeros(quote, src):
+    """A section, equation, version or id is a label, not a value: "Section 3.10"
+    is not "Section 3.1", so the by-value pass keeps its trailing zeros."""
+    assert dg.check_quote(quote, src) == "missing"
+
+
+@pytest.mark.parametrize("quote, src", [
+    ("accuracy of 0.5 on the test set", "accuracy of .50 on the test set"),
+    ("Table 3 shows an F1 of 0.5 on the dev set", "Table 3 shows an F1 of 0.50 on the dev set"),
+    ("in Section 3 the threshold is 0.5 for all runs",
+     "in Section 3 the threshold is 0.50 for all runs"),
+    ("we set v = 0.5 for all runs", "we set v = 0.50 for all runs"),
+    ("the loss drops at step 1000 of training", "the loss drops at step 1,000 of training"),
+    ("in 2401.5 hours of compute time", "in 2401.50 hours of compute time"),
+    ("more multi-app tasks (62.2% vs. 9.5%) than", "more multi-app tasks (62.20% vs. 9.5%) than"),
+    ("on the knowledge task: 3.7% on PopQA", "on the knowledge task: 3.70% on PopQA"),
+    ("the score on this task (62.2%) is high", "the score on this task (62.20%) is high"),
+    ("using only 41 items (0.157 MAE) on HellaSwag", "using only 41 items (0.1570 MAE) on HellaSwag"),
+    # table rows and figure axes from full texts: "0.x", or a value followed by a number
+    ("ll-70b full task .64 .626 .634 .589",
+     "(bge-large-en-v1.5) ll-70b full task .640 .626 .634 .589 rd-i .743 .749"),
+    ("zero-shot-two-step 0.678 0.6835 0.6788",
+     "ot-hybrid 0.6950 0.6973 0.6957 zero-shot-two-step 0.6780 0.6835 0.6788 zero-shot-one-s"),
+    ("Chain-of-Table 73.50 1.6 10.6 Table-Critic 135.5",
+     "Chain-of-Table 73.5 1.6 10.6 Table-Critic 135.5 3.8 20.3"),
+    ("zero-correct-step 51.70% 22.1% 27.9% 20.3%", "zero-correct-step 51.7% 22.1% 27.9% 20.3% 29.7%"),
+    ("zero-shot-definitions 45.80 ± 0.3 55.8 ± 0.5",
+     "zero-shot-definitions 45.8 ± 0.3 55.8 ± 0.5 50.3 ± 0.4"),
+    ("Paired Task 38.00 56.0 58.0 60.7",
+     "Blindness Plagiarism Production Paired Task 38.0 56.0 58.0 60.7 61.0"),
+    ("Layer 0.40 0.5 0.6 0.7 0.8", "25 Layer 0.4 0.5 0.6 0.7 0.8 0.9 1.0"),
+])
+def test_check_quote_values_near_labels_still_compare_by_value(quote, src):
+    """Only a number right after a label word, or shaped like an id, keeps its
+    trailing zeros; other numbers are still compared by value."""
+    assert dg.check_quote(quote, src) == "approx"
+
+
+def test_normalize_by_value_keeps_label_numbers():
+    text = ("section 3.10, sec. 3.10, §3.10, eq. (3.10), pytorch 1.10, arxiv:2401.12340, "
+            "2401.12340, 10.1080/x, step 1,000, v = 0.50, of 0.50, 1013.50, "
+            "task .640 .626, layer 0.40 0.5, table 73.50 1.6, step 51.70%, def 45.80 ± 0.3")
+    assert dg._normalize(text, by_value=True)[0] == (
+        "section 3.10, sec. 3.10, §3.10, eq. (3.10), pytorch 1.10, arxiv:2401.12340, "
+        "2401.12340, 10.1080/x, step 1000, v = 0.5, of 0.5, 1013.5, "
+        "task 0.64 0.626, layer 0.4 0.5, table 73.5 1.6, step 51.7%, def 45.8 ± 0.3")
+
+
 def test_normalize_by_value_leaves_versions_lists_and_words_alone():
     text = "v3.1.3 (1,2,3) 1,23 gpt-4 7b 2019,2020 1,234.50 .5 0 .724 4.00 0.000 12,000"
     assert dg._normalize(text, by_value=True)[0] == \
