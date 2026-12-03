@@ -59,8 +59,8 @@ def draft(query: str) -> tuple[dict, dict]:
         "interpretation_notes": [f"'{w}' is read in its usual research sense." for w in words[:3]],
         "variants": variants,
         "rubric": {"3": f"Main contribution is on {q}.", "2": "A variant is a main contribution.",
-                   "1": "Satisfies the guard; the topic is a minor part.",
-                   "0": "Fails the guard or is a near miss."},
+                   "1": "Adjacent work (it may fail the guard), or the topic is a minor part.",
+                   "0": "Shares only words with the topic, or is a near miss."},
         "near_misses": [f"Papers that use the word '{w}' in an unrelated sense."
                         for w in words[:5]],
         "keywords": keywords[:30],

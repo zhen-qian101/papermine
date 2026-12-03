@@ -1,7 +1,12 @@
 """glm relevance scoring of one batch against a live-search spec.
 
 Prompt: the validated prototype (round2/proto2/score2.py: recall 95.6 % relevant /
-100 % strict on the agent sample) plus a title echo. Each returned object is::
+100 % strict on the agent sample) plus a title echo and the recall rule
+(:data:`RECALL_RULE`): the guard is necessary for 2 and 3 only, and ADJACENT
+work (the topic's own task on other content or in another setting, another task
+on the topic's object, a general method run on the topic's own datasets) scores
+1 even when it fails the guard or fits no variant; near misses stay 0. Each
+returned object is::
 
     {"i": 7, "t": "ContextLens Modeling Long", "s": 2, "v": ["V3"], "why": "..."}
 
@@ -60,14 +65,31 @@ def _one_line(s: Any) -> str:
     return " ".join(str(s or "").split())
 
 
+# Recall first (a 0 is never shown): adjacent work scores 1 without the guard, 2-3 stay
+# strict. Full claim-verification run 2026-12-03: 64 of the 74 missed curated 2-3 papers
+# were adjacent work that the guard or the near misses sent to 0.
+RECALL_RULE = """\
+Recall first: a paper scored 0 is never shown to the user. Give 1 to ADJACENT work even when it
+fails the guard or fits no variant:
+- the topic's own task on other content, or in another domain, setting, modality or language;
+- another task on the topic's object of study (e.g. detecting, measuring, extracting, generating,
+  correcting or auditing it);
+- a general method or study whose experiments use the topic's own datasets or benchmarks.
+Adjacent means the same task or object as researchers name it, not a loose analogy. Give 0 when
+a paper shares only vocabulary, a method family or a general capability with the topic, or is a
+near miss."""
+
+
 def _spec_block(spec: dict) -> str:
     var = "\n".join(f"{v['id']} {v['label']}: {v['inclusion']}"
                     + (f" (Not: {v['exclusion']})" if v.get("exclusion") else "")
                     for v in spec["variants"])
     r = spec["rubric"]
     near = "\n".join(f"- {x}" for x in spec.get("near_misses") or []) or "- (none given)"
-    guard = (f"GUARD (necessary for any score >= 1): {spec['guard']}\n"
+    guard = (f"GUARD (necessary for scores 2 and 3): {spec['guard']}\n"
              if spec.get("guard") else "")
+    strict = ("Scores 2 and 3 stay strict: they need the guard." if spec.get("guard")
+              else "Scores 2 and 3 stay strict.")
     return f"""\
 TOPIC: {spec['label']}
 {spec['description']}
@@ -82,6 +104,8 @@ Scores:
 1 = {r['1']}
 0 = {r['0']} (omit it)
 
+{RECALL_RULE} {strict}
+
 Near misses (score 0):
 {near}
 """
@@ -93,7 +117,7 @@ def build_prompt(spec: dict, items: list[dict], *, titles_only: bool) -> str:
     if titles_only:
         listing = "\n".join(f"[{i}] {_one_line(it.get('title'))}" for i, it in enumerate(items))
         how = ("Only TITLES are available for these papers. Be recall-oriented: give a score >= 1 "
-               "whenever the title plausibly fits the topic or a variant and the guard could hold "
+               "whenever the title plausibly fits the topic, a variant or adjacent work "
                "(the abstract is checked later). Still omit clearly unrelated papers.")
     else:
         listing = "\n".join(

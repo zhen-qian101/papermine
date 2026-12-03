@@ -45,6 +45,43 @@ def test_prompt_is_generic_and_keeps_calibration_rules():
         assert f'"{field}"' in p
 
 
+def test_prompt_is_recall_first_with_strict_2_and_3():
+    """Full claim-verification run (2026-12-03): 64 of the 74 missed curated 2-3
+    papers were adjacent work that the spec's guard or near misses sent to 0
+    (the same task outside the query's qualifier, another task on the same
+    object, general methods run on the topic's datasets). The guard now gates
+    2-3 only, adjacent work scores 1, and near misses may not list it."""
+    flat = " ".join(S.build_prompt("anything").split())
+    for rule in (
+            "the necessary condition for a score of 2 or 3",
+            "A paper failing it scores 1 when it is adjacent work, else 0.",
+            "Score 1 is for ADJACENT work and does not need the guard.",
+            "When the query narrows a task with a qualifier, the same task without it is "
+            "adjacent, never a near miss",
+            "another task on the topic's object of study",
+            "a general method or study whose experiments use the topic's own datasets or "
+            "benchmarks",
+            "not a loose analogy",
+            "Rubric 1 names the concrete adjacent kinds for this topic.",
+            "Scores 2 and 3 stay strict: both need the guard.",
+            "The guard is a single necessary condition for scores 2 and 3",
+            "neither the topic's object of study nor its task",
+            "nor the topic's own task in another domain, setting or kind of content"):
+        assert rule in flat, rule
+    # the old wording that made every paper failing the guard a 0 is gone
+    for old in ("Papers failing the guard score 0", "necessary condition every relevant paper",
+                "score 1 still requires the guard", "<fails the guard, or is a near miss>"):
+        assert old not in flat
+
+
+def test_prompt_rules_are_topic_neutral():
+    """The rules must not steer every topic towards the topic they were tuned on."""
+    p = S.build_prompt("x").lower()
+    for word in ("claim", "fact", "citation", "scientific", "hallucinat", "evidence", "verif",
+                 "scifact", "fever"):
+        assert word not in p, word
+
+
 # ------------------------------------------------------------------ normalize
 def test_normalize_renumbers_dedupes_and_clips():
     raw = _raw(variants=[{"id": "V5", "label": "Core", "inclusion": "a"},
@@ -74,6 +111,21 @@ def test_normalize_caps_variants_and_fills_rubric():
     assert out["rubric"]["2"] == S.DEFAULT_RUBRIC["2"]
     assert out["rubric"]["1"] == S.DEFAULT_RUBRIC["1"]
     assert set(out["rubric"]) == {"0", "1", "2", "3"}
+
+
+def test_normalize_fills_missing_rubric_levels_recall_first():
+    """A missing level 1 describes adjacent work (not 'satisfies the guard'), and a
+    missing level 0 no longer sends every paper failing the guard to 0."""
+    out = S.normalize_spec(_raw(rubric={"3": "c", "2": "s"}))
+    one, zero = out["rubric"]["1"], out["rubric"]["0"]
+    assert one == S.DEFAULT_RUBRIC["1"] and zero == S.DEFAULT_RUBRIC["0"]
+    assert one.startswith("adjacent or peripheral:")
+    for kind in ("the topic's own task on other content or in another setting",
+                 "another task on the topic's object of study",
+                 "a general method evaluated on the topic's own datasets"):
+        assert kind in one
+    assert "guard" not in one and "guard" not in zero
+    assert zero.startswith("shares only vocabulary") and zero.endswith("or is a near miss")
 
 
 def test_normalize_derives_missing_text_fields():
@@ -150,3 +202,14 @@ def test_default_llm_is_ollama_chat_json(monkeypatch):
     monkeypatch.setattr(ollama, "chat_json", chat_json)
     spec, _ = S.draft_spec("claim verification")
     assert seen["think"] == "max" and spec["label"]
+
+
+def test_fake_spec_rubric_is_recall_first():
+    """`pm live serve --dry-llm` shows the fake spec on the page: its rubric must say what
+    the scoring prompt says (the guard gates 2-3 only; adjacent work scores 1)."""
+    from papermine.live import fake
+
+    rubric = fake.draft("claim verification")[0]["rubric"]
+    assert "satisfies the guard" not in rubric["1"].lower()
+    assert "fails the guard" not in rubric["0"].lower()
+    assert "adjacent" in rubric["1"].lower() and "near miss" in rubric["0"].lower()

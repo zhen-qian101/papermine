@@ -33,7 +33,7 @@ def test_prompt_contents():
     items = _items(3)
     items[1]["title"] = "Multi\nline   title"
     p = SC.build_prompt(SPEC, items, titles_only=False)
-    assert "GUARD (necessary for any score >= 1): Must verify a claim." in p
+    assert "GUARD (necessary for scores 2 and 3): Must verify a claim." in p
     assert "V4 variant 4: inc 4 (Not: exc 4)" in p and "- stance detection" in p
     assert '"t": "<the first 3 words' in p and "<= 20 words" in p
     assert "[1] Multi line title :: abstract 1" in p
@@ -41,6 +41,47 @@ def test_prompt_contents():
     assert len(line0.split(" :: ", 1)[1]) == CFG.live.abstract_chars
     t = SC.build_prompt(SPEC, items, titles_only=True)
     assert "Only TITLES" in t and " :: " not in t.split("Papers:\n", 1)[1]
+
+
+def test_prompt_recall_rule_adjacent_work_scores_1_and_2_3_need_the_guard():
+    """Full claim-verification run (2026-12-03): 64 of the 74 missed curated 2-3
+    papers were adjacent work sent to 0 by the guard or the near misses. The
+    guard now gates 2-3 only; adjacent work scores 1; near misses stay 0."""
+    p = SC.build_prompt(SPEC, _items(2), titles_only=False)
+    flat = " ".join(p.split())
+    for rule in ("Give 1 to ADJACENT work even when it fails the guard or fits no variant",
+                 "the topic's own task on other content, or in another domain, setting, "
+                 "modality or language",
+                 "another task on the topic's object of study",
+                 "a general method or study whose experiments use the topic's own datasets "
+                 "or benchmarks",
+                 "not a loose analogy",
+                 "or is a near miss. Scores 2 and 3 stay strict: they need the guard."):
+        assert rule in flat, rule
+    assert "necessary for any score" not in p
+    # the rule sits between the rubric and the near misses (which stay score 0)
+    assert p.index("0 = no (omit it)") < p.index("Recall first:") < p.index("Near misses (score 0):")
+    # the digest re-score judges by the same rules
+    d = SC.build_digest_prompt(SPEC, [{"title": "T", "digest": "body"}])
+    assert SC.RECALL_RULE in d and "GUARD (necessary for scores 2 and 3)" in d
+    # title-only batches: adjacency counts there too, the guard is not required for a 1
+    t = SC.build_prompt(SPEC, _items(2), titles_only=True)
+    assert "plausibly fits the topic, a variant or adjacent work" in t
+    assert "the guard could hold" not in t
+
+
+def test_prompt_without_guard_does_not_cite_one():
+    spec = dict(SPEC, guard="")
+    p = SC.build_prompt(spec, _items(1), titles_only=False)
+    assert "GUARD" not in p
+    assert "Scores 2 and 3 stay strict." in p and "they need the guard" not in p
+    assert SC.RECALL_RULE in p
+
+
+def test_recall_rule_is_topic_neutral():
+    low = SC.RECALL_RULE.lower()
+    for word in ("claim", "fact", "citation", "scientific", "hallucinat", "verif", "scifact"):
+        assert word not in low, word
 
 
 def test_prompt_abstract_chars_follow_config(pm_env):

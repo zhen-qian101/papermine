@@ -3,11 +3,19 @@
 One glm call (``CFG.models.screen`` at ``CFG.live.think``) writes the spec that
 every scoring batch is judged against (docs/live-search.md §3, Spec in §6):
 label, rewritten query, description, core definition, a one-sentence guard
-(necessary condition, phrased around the object of study so that adjacent
-problems pass it), interpretation notes, 1–16 variants ``V0..`` (the last few for
-adjacent problems: recall first, since a 0 is never shown), a 0–3
-rubric, near misses and 15–30 search phrases. The phrases only order the
-reading queue (``order.build_order``); glm still reads every paper.
+(the necessary condition for a 2 or 3, phrased around the object of study),
+interpretation notes, 1–16 variants ``V0..`` (the last few for adjacent
+problems), a 0–3 rubric, near misses and 15–30 search phrases. The phrases only
+order the reading queue (``order.build_order``); glm still reads every paper.
+
+Recall first, since a 0 is never shown: score 1 is for ADJACENT work and does
+not need the guard (the topic's own task outside the query's qualifiers, another
+task on the topic's object, a general method run on the topic's own datasets);
+2 and 3 stay strict and need the guard. Near misses share only vocabulary, a
+method family or a general capability, never the object or the task. (Full
+claim-verification run 2026-12-03: 64 of the 74 missed curated 2-3 papers were
+scored 0 because the spec's guard or near misses excluded exactly this kind of
+adjacent work.)
 
 The prompt is the validated prototype (round2/proto2/step1_spec_v2.py, 27.7 s
 at think=max) with the query as a parameter and its agent-topic examples
@@ -42,8 +50,11 @@ _KEYWORD_CLIP = 100
 DEFAULT_RUBRIC = {
     "3": "central: the paper's main contribution is squarely on the topic",
     "2": "substantial: a main contribution sits in one variant, or the topic is a major component",
-    "1": "peripheral: satisfies the guard but the topic is a minor part of the paper",
-    "0": "fails the guard, or is a near miss",
+    "1": ("adjacent or peripheral: the topic's own task on other content or in another setting, "
+          "another task on the topic's object of study, a general method evaluated on the "
+          "topic's own datasets, or the topic as a minor part of the paper"),
+    "0": ("shares only vocabulary, a method family or a general capability with the topic, "
+          "or is a near miss"),
 }
 SPEC_FIELDS = ("label", "rewritten_query", "description", "core_definition", "guard",
                "interpretation_notes", "variants", "rubric", "near_misses", "keywords")
@@ -71,9 +82,9 @@ with exactly these fields:
 {{
   "label": "<short title, <= 8 words>",
   "rewritten_query": "<the user's query rewritten as one clear sentence>",
-  "description": "<3-5 sentences: what is in scope, written for a relevance judge>",
+  "description": "<3-5 sentences for a relevance judge: what is in scope, and which adjacent work should still surface>",
   "core_definition": "<1-2 sentences: the central research problem>",
-  "guard": "<ONE sentence: the necessary condition every relevant paper must satisfy (the object of study it must involve). Papers failing the guard score 0 whatever their vocabulary.>",
+  "guard": "<ONE sentence: the necessary condition for a score of 2 or 3 (the object of study a paper must involve). A paper failing it scores 1 when it is adjacent work, else 0.>",
   "interpretation_notes": ["<how each ambiguous word of the query was resolved; which senses are in and out>"],
   "variants": [
     {{"id": "V0", "label": "<short>", "inclusion": "<what belongs, <= 40 words>",
@@ -82,40 +93,48 @@ with exactly these fields:
   "rubric": {{
     "3": "<central: the paper's MAIN contribution is squarely on the topic>",
     "2": "<substantial: a main contribution sits in one variant, or the topic is a major component>",
-    "1": "<peripheral: satisfies the guard but the topic is a minor part, or a closely adjacent contribution a researcher on this topic would still want to see>",
-    "0": "<fails the guard, or is a near miss>"
+    "1": "<adjacent or peripheral: name the adjacent kinds of work for this topic (see the score-1 rule below), or the topic is a minor part of the paper>",
+    "0": "<shares only vocabulary, a method family or a general capability with the topic, or is a near miss>"
   }},
-  "near_misses": ["<5-8 concrete kinds of papers that share vocabulary or surface features but are NOT relevant (score 0)>"],
+  "near_misses": ["<5-8 concrete kinds of papers that share vocabulary, a method family or a general capability but neither the topic's object of study nor its task (score 0)>"],
   "keywords": ["<15-30 search phrases a keyword engine could use to find candidate papers (synonyms, terms of art, method, dataset and system names)>"]
 }}
 
 Rules for a calibrated spec:
 - Recall comes first: this spec drives a search, and a paper scored 0 is never shown to the user.
   Work a researcher typing this query would plausibly want to see must be able to score at least 1.
+- Score 1 is for ADJACENT work and does not need the guard. Adjacent work is:
+  (a) the topic's own task (as researchers name it, not a loose analogy) outside the query's
+      qualifiers: in another domain, on another kind of content, data or system, or in another
+      modality or language. When the query narrows a task with a qualifier, the same task without
+      it is adjacent, never a near miss;
+  (b) another task on the topic's object of study (e.g. detecting, measuring, extracting,
+      generating, correcting or auditing it; upstream or downstream steps);
+  (c) a general method or study whose experiments use the topic's own datasets or benchmarks.
+  Rubric 1 names the concrete adjacent kinds for this topic.
+- Scores 2 and 3 stay strict: both need the guard.
 - 6 to 14 variants; V0 is the core topic; ids V0, V1, ... in order. Together they cover the
   sub-areas a researcher typing this query wants surfaced (methods/systems, data and resources,
   training, benchmarks/evaluation, analyses/failure studies, applications, and safety or societal
   aspects where they concern the same object of study), without drifting into the whole of NLP/ML.
-  The last 1-3 variants cover ADJACENT problems on the same object of study (a neighbouring task on
-  the same kind of content or system, e.g. detecting, measuring, correcting or generating it; the
-  same task in another domain, modality or language; upstream or downstream steps); these usually
-  score 1, or 2 when the adjacent problem is the paper's main contribution.
-- The guard is a single necessary condition, not a list of features. It names the object of study
-  a relevant paper must involve (the kind of system, content, phenomenon or data) rather than one
-  task on it, so that the adjacent variants still pass it; work that only shares methods,
-  vocabulary or a general capability without that object fails the guard.
+  The last 2-4 variants cover ADJACENT problems of kinds (a) and (b); these usually score 1, or 2
+  when the adjacent problem is the paper's main contribution and the guard holds.
+- The guard is a single necessary condition for scores 2 and 3, not a list of features. It names
+  the object of study a paper must involve (the kind of system, content, phenomenon or data)
+  rather than one task on it, so that adjacent problems on the same object still pass it.
 - Score 3 must NOT require a conjunction of several properties (e.g. a specific method AND a
   specific setting AND a specific kind of evaluation). Any paper whose main contribution is a
   system, method, dataset, benchmark or analysis squarely on the core topic is a 3, even if it
   covers only one facet of the topic.
 - Benchmarks, datasets and evaluation studies whose object of study satisfies the guard are in
   scope (at least 1, usually 2), even when they propose no new method.
-- near_misses are only papers that share vocabulary, methods or a general capability but NOT the
-  object of study. Never list an adjacent problem on the same object as a near miss.
+- near_misses are only papers that share vocabulary, a method family or a general capability but
+  neither the topic's object of study nor its task. Never list an adjacent problem on the same
+  object as a near miss, nor the topic's own task in another domain, setting or kind of content.
 - No contradictions: anything listed in near_misses must score 0 and must not be reused as an
   example for score 1 or 2; variant exclusions must not exclude what the rubric includes.
 - Do not use wording like "could transfer" or "machinery that might apply" for score 1: score 1
-  still requires the guard.
+  still needs the topic's object of study or its task, not only a method that might be reused.
 - Write the spec in English, even if the query is in another language.
 """
 

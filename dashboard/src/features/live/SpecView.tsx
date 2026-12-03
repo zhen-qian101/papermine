@@ -31,7 +31,7 @@ export function SpecSummary({ spec, seconds, className }: { spec: Spec; seconds:
         <dl className="grid max-w-[90ch] gap-2">
           {spec.rewritten_query ? <Def term="Query as glm read it">{spec.rewritten_query}</Def> : null}
           {spec.core_definition ? <Def term="Core definition">{spec.core_definition}</Def> : null}
-          {spec.guard ? <Def term="Guard (must hold for any score)">{spec.guard}</Def> : null}
+          {spec.guard ? <Def term="Guard (must hold for a score of 2 or 3)">{spec.guard}</Def> : null}
         </dl>
         {spec.interpretation_notes?.length ? (
           <div>
@@ -173,7 +173,7 @@ export function SpecEditor({ spec, totalPapers, onSave, onStart, className }: Sp
           <Field label="Core definition" hint="What a core (score 3) paper is about.">
             {(id) => <textarea id={id} rows={3} className="pm-input" value={draft.core_definition} onChange={(e) => set("core_definition", e.target.value)} />}
           </Field>
-          <Field label="Guard" hint="Must hold for any score above 0.">
+          <Field label="Guard" hint="Must hold for a score of 2 or 3. Adjacent work that fails it can still score 1.">
             {(id) => <textarea id={id} rows={3} className="pm-input" value={draft.guard} onChange={(e) => set("guard", e.target.value)} />}
           </Field>
         </div>
