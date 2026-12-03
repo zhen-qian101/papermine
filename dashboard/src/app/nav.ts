@@ -3,6 +3,7 @@ import type { ComponentType, SVGProps } from "react";
 import {
   IconAbout, IconCoverage, IconDatasets, IconFoundations, IconGraph, IconLibrary, IconMethods, IconNew, IconOverview, IconRelevance, IconTimeline, IconTrends,
 } from "../components/icons.tsx";
+import { IconLiveSearch } from "../features/live/icons.tsx";
 
 export interface NavItem {
   to: string;
@@ -22,6 +23,7 @@ export const NAV: NavGroup[] = [
     items: [
       { to: "/", label: "Overview", key: "o", hint: "Headline numbers, most relevant recent papers", icon: IconOverview },
       { to: "/library", label: "Library", key: "l", hint: "Every relevant paper, filterable", icon: IconLibrary },
+      { to: "/live", label: "Live search", key: "q", hint: "Any topic: glm reads the whole corpus and scores each paper", icon: IconLiveSearch },
     ],
   },
   {

@@ -37,6 +37,7 @@ export const routes: RouteObject[] = [
       page("datasets", () => import("./routes/Datasets.tsx")),
       page("methods", () => import("./routes/Methods.tsx")),
       page("trends", () => import("./routes/Trends.tsx")),
+      page("live", () => import("./routes/Live.tsx")),
       page("new", () => import("./routes/WhatsNew.tsx")),
       page("coverage", () => import("./routes/Coverage.tsx")),
       page("about", () => import("./routes/About.tsx")),

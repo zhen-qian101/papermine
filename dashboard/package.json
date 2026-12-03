@@ -18,7 +18,7 @@
     "cf:dry": "wrangler deploy --dry-run --outdir .wrangler-dry",
     "deploy": "npm run build && wrangler deploy",
     "types": "wrangler types worker/worker-configuration.d.ts --strict-vars=false",
-    "test": "node --test \"worker/**/*.test.ts\""
+    "test": "node --test \"worker/**/*.test.ts\" \"src/features/live/*.test.mjs\""
   },
   "dependencies": {
     "@observablehq/plot": "0.6.19",

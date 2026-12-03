@@ -86,6 +86,12 @@ export default function About() {
         </ol>
       </Section>
 
+      <Section id="live" title="Live search">
+        <p className="max-w-[72ch] text-[0.8125rem] leading-relaxed text-ink-2">
+          The <Link className="link" to="/live">Live search</Link> page searches the whole corpus for any topic, not only the one this dashboard covers. glm-5.3-flash drafts a topic spec from your words, then reads each paper's title and abstract and scores it 0-3; keyword ranking only decides the order it reads them in, so the likeliest papers arrive first and nothing is dropped. A quick search reads the best few hundred candidates in minutes; a full screening reads every paper, which takes hours at one glm request at a time. glm runs on the owner's computer (<code className="font-mono text-[0.6875rem]">pm live serve</code>), so live search needs the same sign-in as the private PDFs, and on request it writes an 8-aspect digest of a paper from its full text.
+        </p>
+      </Section>
+
       <Section id="models" title="Models">
         <dl className="grid max-w-3xl gap-px overflow-hidden rounded-lg border border-line bg-line text-[0.8125rem] sm:grid-cols-3">
           <ModelCell role="Final relevance" model={m.models.judge} note="Curated judgments, committed to the repository" />

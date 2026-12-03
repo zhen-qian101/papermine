@@ -186,7 +186,8 @@
   code, kbd, samp, .font-mono { font-feature-settings: "liga" 0; }
   table { font-variant-numeric: tabular-nums; }
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+    /* iteration-count too: a shortened INFINITE animation would restart every frame and flicker */
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   }
 }
 
@@ -257,3 +258,40 @@
 .pm-fade-in { animation: pm-fade 140ms ease-out both; }
 .pm-slide-in { animation: pm-slide 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .pm-pop-in { animation: pm-pop 140ms ease-out both; }
+
+/* --------------------------------------------------------------------------- live search (src/features/live)
+   Garnish only: every state is readable from text and shape without motion. */
+/* skeleton bars: a slow sheen across sunken -> subtle -> sunken */
+@keyframes pm-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.pm-skeleton {
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--sunken) 0%, var(--subtle) 50%, var(--sunken) 100%);
+  background-size: 200% 100%;
+  animation: pm-shimmer 1.6s linear infinite;
+}
+/* "working" dots */
+@keyframes pm-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.pm-pulse { animation: pm-pulse 1.6s ease-in-out infinite; }
+/* indeterminate spinner (queued, drafting, planning, digests in flight) */
+@keyframes pm-spin { to { transform: rotate(360deg); } }
+.pm-spin { animation: pm-spin 0.9s linear infinite; transform-origin: 50% 50%; }
+/* a newly merged result: fades in, then its accent tint fades back to the row's own background */
+@keyframes pm-new-bg { from { background-color: var(--accent-soft); } }
+.pm-row-new { animation: pm-fade 180ms ease-out both, pm-new-bg 2.4s ease-out 180ms backwards; }
+/* Reduced motion: the global rule above already stops every loop after one short run;
+   these also drop the loops' end frames, so a spinner rests as a quarter arc and a
+   skeleton as a flat fill instead of wherever the single iteration ended. */
+@media (prefers-reduced-motion: reduce) {
+  .pm-skeleton, .pm-pulse, .pm-spin, .pm-row-new { animation: none !important; }
+  .pm-skeleton { background: var(--sunken); }
+}
+
+/* form fields of the live-search spec editor */
+@layer components {
+  .pm-input {
+    width: 100%; min-width: 0; padding: 5px 8px; border: 1px solid var(--line-2); border-radius: var(--radius);
+    background: var(--surface); color: var(--ink); font-size: 0.8125rem; line-height: 1.45; resize: vertical;
+  }
+  .pm-input::placeholder { color: var(--ink-3); }
+  .pm-input:focus-visible { outline-offset: 0; }
+}

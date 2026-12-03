@@ -20,6 +20,9 @@ initVisitTracking();
 // browser is idle after the first render, or on the first Ctrl+K, whichever comes first.
 const loadPalette = () => import("./CommandPalette.tsx");
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
+// The live-search indicator (and its store) is a separate chunk too: it renders nothing
+// until a search is active, so the first paint never waits for it.
+const HeaderJobIndicator = lazy(() => import("../features/live/HeaderJobIndicator.tsx").then((m) => ({ default: m.HeaderJobIndicator })));
 
 export default function Shell() {
   const kb = useLoaderData() as KB;
@@ -194,6 +197,7 @@ function TopBar({ onSearch, onHelp, menuOpen, onMenu }: { onSearch: () => void; 
         <span className="hidden shrink-0 gap-0.5 sm:flex"><span className="kbd">{isMac ? "⌘" : "Ctrl"}</span><span className="kbd">K</span></span>
       </button>
       <div className="flex items-center gap-1 lg:ml-auto">
+        <Suspense fallback={null}><HeaderJobIndicator /></Suspense>
         <PdfSignInButton />
         <ThemeToggle />
         <button type="button" className="btn btn-ghost btn-icon hidden sm:inline-flex" onClick={onHelp} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
