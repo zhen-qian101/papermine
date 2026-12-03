@@ -57,7 +57,8 @@ class FakeHub:
     (``{status, create_cmd, lost, error}``): a ``search.create`` command records its
     ``cmd_id`` as ``create_cmd`` (None: a search from before the hub recorded it),
     ``search.delete`` drops it, and ``status`` events update it (``lost: true`` marks it
-    lost; ``lost`` must be a boolean when present, else 400 like the real hub). Every
+    lost, a status without it removes the mark; ``lost`` must be a boolean when present,
+    else 400 like the real hub). Every
     poll answer carries ``open_ids``: the searches not done/stopped/failed whose
     ``create_cmd`` is set and <= the poll's ``after_cmd`` (oldest ``create_cmd`` first),
     only when the poll carries this hub's own ``hub_id`` (else ``[]``); at most 200.
@@ -269,8 +270,7 @@ class FakeHub:
                         snap["status"] = d["status"]
                         snap["error"] = d.get("error") or (None if d["status"] != "failed"
                                                            else snap["error"])
-                        if d.get("lost") is True:
-                            snap["lost"] = True
+                        snap["lost"] = d.get("lost") is True    # like core.ts applyStatus
                 if rid:
                     self.marks[rid] = mark
                 self.duplicates += dups
@@ -869,6 +869,99 @@ def test_older_hubs_and_odd_open_ids(corpus, hub):
     lost = [sid for sid, _ in _lost_events(hub)]
     assert lost == good[:R.MAX_OPEN_IDS - 5]
     r.engine.close()
+
+
+@pytest.mark.parametrize("path", ["open_ids", "command"])
+def test_a_lost_event_rolled_back_by_a_locked_database_is_sent_later(corpus, hub, path):
+    """A lost event whose write is rolled back (another process held the database's write
+    lock past the busy timeout) is not counted as sent: once the lock is gone, the next
+    poll (open_ids) or the command handled again sends it. Exactly one reaches the hub."""
+    gone = "hubSearchGone0001"
+    if path == "command":
+        _legacy_search(hub, gone, "paused")      # never listed: only a command names it
+    r = make_runner(hub)
+    r.run_once()                                 # stores the hub_id: open_ids from now on
+    if path == "open_ids":
+        with hub.lock:
+            hub.searches[gone] = {"status": "scoring", "create_cmd": 0, "lost": False,
+                                  "error": None}
+    else:
+        hub.add_command("search.control", gone, action="resume")
+    r.engine._conn().execute("PRAGMA busy_timeout = 50")
+    locker = sqlite3.connect(db.CFG.db_path, isolation_level=None)
+    locker.execute("BEGIN IMMEDIATE")            # another papermine process writing
+    try:
+        if path == "open_ids":
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                r.poll_once()                    # the transport backs off and polls again
+        else:
+            assert r.poll_once() == R.CFG.live.poll_ms_min and r.cursor == 0   # retried
+    finally:
+        locker.rollback()
+        locker.close()
+    assert r.outbox_count() == 0
+    r.poll_once()
+    r.poll_once()                                # listed again before delivery: no second
+    r.flush_events()
+    if path == "command":
+        assert r.cursor == 1
+        hub.add_command("search.control", gone, action="stop")   # once per process
+        r.poll_once()
+        r.flush_events()
+    assert _lost_events(hub) == [(gone, {"status": "failed", "error": LOST_TEXT, "lost": True})]
+    assert hub.searches[gone]["status"] == "failed" and hub.searches[gone]["lost"]
+    r.engine.close()
+
+
+def test_a_restart_sends_the_status_of_this_hubs_searches_in_review_or_paused(corpus, hub):
+    """A runner with another database reported this hub's searches in review and paused
+    lost; the runner with the real database starts again. It sends one status event for
+    each (its status as it is, no lost), so the hub has them back. An active search gets
+    its usual single restart status. Searches of another hub or with no recorded hub (made
+    before the column existed) send nothing. Every restart sends them again; the hub's
+    state stays the same."""
+    review, paused, active = "hubSearchRevw0001", "hubSearchPaus0001", "hubSearchActv0001"
+    hub.add_command("search.create", review, query="claim verification", mode="full")
+    hub.add_command("search.create", paused, query="speech recognition", mode="quick")
+    hub.add_command("search.create", active, query="graph neural networks", mode="quick")
+    r = make_runner(hub)
+    r.run_once()                                 # keyword lists: all three drafting
+    assert r.engine.run_one_glm_task()           # the oldest draft first: review
+    hub.add_command("search.control", paused, action="pause")
+    r.poll_once()
+    r.flush_events()
+    r.engine.close()
+    others = {"hubSearchOthr0001": ("https://other.example", "review"),
+              "hubSearchOthr0002": ("https://other.example", "paused"),
+              "hubSearchLegc0001": (None, "review"), "hubSearchLegc0002": (None, "paused")}
+    for sid, (url, st) in others.items():
+        eng = Engine(db.connect, None, origin="hub", hub=url)
+        eng.create_search("claim verification", search_id=sid)
+        conn = eng._conn()
+        store.update_search(conn, sid, status=st)
+        conn.commit()
+        eng.close()
+    assert {sid: local_search(sid)["status"] for sid in (review, paused, active)} == {
+        review: "review", paused: "paused", active: "drafting"}
+    with hub.lock:                               # what the other runner's lost events left
+        for sid in (review, paused, active):
+            hub.searches[sid].update(status="failed", lost=True, error=LOST_TEXT)
+
+    for _ in range(2):                           # a restart, then another one
+        before = {sid: len(hub.of("status", sid)) for sid in (review, paused, active, *others)}
+        r2 = make_runner(hub)
+        assert r2.startup() == [active]
+        r2.flush_events()
+        r2.engine.close()
+        new = {sid: hub.of("status", sid)[n:] for sid, n in before.items()}
+        assert new[review] == [{"status": "review", "message": "review and edit the spec, "
+                                                               "then start the full screening"}]
+        assert new[paused] == [{"status": "paused", "message": "paused"}]
+        assert [d["status"] for d in new[active]] == ["drafting"]
+        assert all(new[sid] == [] for sid in others)
+        assert {sid: (s["status"], s["lost"], s["error"]) for sid, s in hub.searches.items()} \
+            == {review: ("review", False, None), paused: ("paused", False, None),
+                active: ("drafting", False, None)}
 
 
 def test_events_carry_rseq_and_a_resent_chunk_is_stored_once(corpus, hub):

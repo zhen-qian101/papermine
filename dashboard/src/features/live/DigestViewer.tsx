@@ -11,7 +11,7 @@ import { IconExternal, IconWarning } from "../../components/icons.tsx";
 import { cx } from "../../lib/cx.ts";
 import { fmtAuthors, safeUrl } from "../../lib/format.ts";
 import { IconCheck, IconQuote } from "./icons.tsx";
-import { digestRescore, parseDigest, type DigestAspect, type DigestEntry, type EvidenceCheck, type ResultRow } from "./model.ts";
+import { digestRescore, noRescoreText, parseDigest, type DigestAspect, type DigestEntry, type EvidenceCheck, type ResultRow } from "./model.ts";
 import { loadDigestDoc, useLiveSnapshot } from "./store.ts";
 import { LiveScoreBadge, Spinner } from "./ui.tsx";
 
@@ -22,11 +22,13 @@ export interface DigestViewerProps {
   /** this search's result row, for the abstract score and the digest re-score */
   row: ResultRow | null;
   spec: Spec | null;
+  /** the runner lost this search: its papers get no re-score */
+  lost: boolean;
   entry: DigestEntry | undefined;
   onClose: () => void;
 }
 
-export function DigestViewer({ paperId, paper, row, spec, entry, onClose }: DigestViewerProps) {
+export function DigestViewer({ paperId, paper, row, spec, lost, entry, onClose }: DigestViewerProps) {
   const snap = useLiveSnapshot();
   const doc = paperId ? snap.digestDocs[paperId] : undefined;
   // with no known status (opened from a link) ask anyway: a digest is stored once for every search
@@ -50,7 +52,7 @@ export function DigestViewer({ paperId, paper, row, spec, entry, onClose }: Dige
             {paper ? <p className="mt-0.5 text-xs text-ink-2">{[paper.venue, paper.year ?? null, paper.authors?.length ? fmtAuthors(paper.authors) : null].filter(Boolean).join(" · ")}</p> : null}
           </header>
 
-          {row ? <Scores row={row} spec={spec} /> : null}
+          {row ? <Scores row={row} spec={spec} lost={lost} /> : null}
 
           {doc?.doc ? (
             <DigestBody digest={doc.doc.digest} meta={doc.doc.meta} level={entry?.level ?? null} />
@@ -71,7 +73,7 @@ export function DigestViewer({ paperId, paper, row, spec, entry, onClose }: Dige
   );
 }
 
-function Scores({ row, spec }: { row: ResultRow; spec: Spec | null }) {
+function Scores({ row, spec, lost }: { row: ResultRow; spec: Spec | null; lost: boolean }) {
   const re = digestRescore(row);
   return (
     <dl className="mt-3 grid gap-2 rounded-md border border-line px-3 py-2 text-[0.8125rem] sm:grid-cols-2">
@@ -92,7 +94,7 @@ function Scores({ row, spec }: { row: ResultRow; spec: Spec | null }) {
             <dd className="mt-1 flex items-center gap-1.5 text-ink"><IconWarning size={14} className="shrink-0 text-warn" />{re.text}.</dd>
             {re.why ? <dd className="mt-1 text-ink-2">{re.why}</dd> : null}
           </>
-        ) : <dd className="mt-1 text-ink-3">Not re-scored yet. It follows a digest made inside this search.</dd>}
+        ) : <dd className="mt-1 text-ink-3">{noRescoreText(lost)}</dd>}
       </div>
     </dl>
   );

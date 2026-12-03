@@ -41,7 +41,10 @@ error (``resume`` retries).
 A hub search this engine has no record of (its database was lost or replaced) is
 reported once with a ``status`` event ``failed`` + ``lost: true`` (:data:`LOST_TEXT`)
 when a control, start or spec edit names it, or when the runner's poll lists it as
-unfinished (:meth:`Engine.report_lost`); a delete of it is a silent no-op.
+unfinished (:meth:`Engine.report_lost`); a delete of it is a silent no-op. When the
+runner starts, :meth:`Engine.resume` sends the status of every active search and of
+this hub's searches in review or paused, so a search that a runner with another
+database reported lost is given back.
 
 glm priority (one unit per :meth:`run_one_glm_task` call, FIFO within a level):
 1. spec drafts; 2. digests and their re-scores; 3. quick-search batches;
@@ -90,6 +93,9 @@ EventSink = Callable[[dict], None]
 MODES = ("quick", "full")
 ACTIVE = ("keyword", "drafting", "queued", "planning", "scoring")
 FINISHED = ("done", "stopped", "failed")
+# unfinished but waiting for the user: the message of their status event
+WAITING_MESSAGE = {"review": "review and edit the spec, then start the full screening",
+                   "paused": "paused"}
 MAX_BATCH_FAILURES = 5
 MAX_DRAFT_FAILURES = 3
 MAX_DIGEST_IDS = 50
@@ -126,6 +132,11 @@ def _times(s: dict, data: dict) -> dict:
         if s.get(k):
             data[k] = s[k]
     return data
+
+
+def _is_lost(ev: dict) -> bool:
+    """A lost event (see :meth:`Engine._lost`)."""
+    return ev["type"] == "status" and bool(ev["search_id"]) and ev["data"].get("lost") is True
 
 
 def _stderr(msg: str) -> None:
@@ -292,7 +303,8 @@ class Engine:
         # write (e.g. a locked DB): it is queued again (see _requeue_stale_*).
         self._planning_now: set[str] = set()
         self._digesting_now: set[int] = set()
-        # hub searches reported lost by this process (at most one lost event per id)
+        # hub searches reported lost by this process (at most one lost event per id),
+        # added when the event's transaction commits (_tx)
         self._lost_sent: set[str] = set()
 
     # -------------------------------------------------------------- plumbing
@@ -329,6 +341,9 @@ class Engine:
             except BaseException:
                 conn.rollback()
                 raise
+            # a lost event counts as sent only once committed: one rolled back with its
+            # transaction (e.g. a locked DB) is sent by a later poll or command
+            self._lost_sent.update(e["search_id"] for e in events if _is_lost(e))
         if events:
             self.fast_wake.set()
             self.glm_wake.set()
@@ -494,14 +509,15 @@ class Engine:
         database was lost or replaced, or the search's ``search.create`` was skipped):
         emit ONE ``status`` event ``{status: "failed", error: LOST_TEXT, lost: true}`` so
         the hub stops showing it as running. Only for an engine serving a hub; at most
-        once per id per process, and not while the outbox still holds events of that id
-        (the hub has not caught up yet: e.g. the final status of a search pruned here,
-        or a lost event of an earlier run). Returns True if it emitted the event."""
+        once per id per process (counted when the transaction commits: an event rolled
+        back by a DB error is sent again later), and not while the outbox still holds
+        events of that id (the hub has not caught up yet: e.g. the final status of a
+        search pruned here, or a lost event of an earlier run). Returns True if it
+        emitted the event."""
         if not self.hub or not sid or sid in self._lost_sent:
             return False
         if store.search_exists(conn, sid) or store.outbox_has_search(conn, sid):
             return False
-        self._lost_sent.add(sid)
         self._emit(conn, ev, sid, "status", {"status": "failed", "error": LOST_TEXT,
                                              "lost": True})
         return True
@@ -541,7 +557,7 @@ class Engine:
             return
         # planning restarts from 'queued' (the plan is rebuilt or found stored)
         prev = "queued" if s["status"] == "planning" else s["status"]
-        self._status(conn, ev, s, "paused", prev_status=prev, message="paused")
+        self._status(conn, ev, s, "paused", prev_status=prev, message=WAITING_MESSAGE["paused"])
 
     def _next_after_spec(self, s: dict) -> str:
         return "queued" if s["mode"] == "quick" else "review"
@@ -914,7 +930,7 @@ class Engine:
                 nxt = self._next_after_spec(s)
                 self._status(conn, ev, s, nxt, message=(
                     "spec accepted automatically; planning the quick search" if nxt == "queued"
-                    else "review and edit the spec, then start the full screening"))
+                    else WAITING_MESSAGE["review"]))
 
     def _run_batch(self, task: dict) -> None:
         sid, no = task["search_id"], task["batch_no"]
@@ -1171,7 +1187,13 @@ class Engine:
     def resume(self, message: str = "runner restarted; resuming") -> list[str]:
         """Reload unfinished work after a restart: interrupted plans and digests
         are re-queued, scoring continues at the first unfinished batch. Emits a
-        ``status`` event (with ``message``) per active search; returns their ids."""
+        ``status`` event (with ``message``) per active search; returns their ids.
+
+        An engine serving a hub also sends one ``status`` event, with the status as it
+        is (no ``lost``), for each of that hub's searches in review or paused (``hub``
+        equal to :attr:`hub`, as in :meth:`stop_orphans`; not in the returned ids). A
+        runner with another database may have reported them lost; this gives them back
+        to the hub. Every restart sends it again (the hub's state stays the same)."""
         ids: list[str] = []
         with self._tx() as (conn, ev):
             self._requeue_running_digests(conn, ev)
@@ -1182,6 +1204,15 @@ class Engine:
                     self._emit(conn, ev, s["id"], "progress", self._progress(conn, s))
                     self._maybe_finish(conn, ev, s)
                 ids.append(s["id"])
+            waiting = self._searches(conn, ("review", "paused")) if self.hub else []
+            for s in waiting:
+                if s.get("hub") != self.hub:
+                    continue
+                data: dict[str, Any] = {"status": s["status"],
+                                        "message": WAITING_MESSAGE[s["status"]]}
+                if s.get("error"):
+                    data["error"] = s["error"]
+                self._emit(conn, ev, s["id"], "status", _times(s, data))
         return ids
 
     def stop_orphans(self, ids: Optional[Iterable[str]] = None, *, reason: str) -> list[str]:

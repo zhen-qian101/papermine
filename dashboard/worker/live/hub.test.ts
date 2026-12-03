@@ -1506,6 +1506,140 @@ test("a search the runner has no record of: lost, failed with the reason, and it
   assert.deepEqual([snap(other).search.status, "lost" in snap(other).search], ["paused", false]);
 });
 
+test("retention never drops a lost search: it keeps its results until the user deletes it", () => {
+  const h = makeHub();
+  // a long full screening, paused with a result
+  const paused = h.create("table claim verification", "full");
+  h.emit([
+    { search_id: paused, type: "plan", data: { total_batches: 865, total_papers: 57899 } },
+    { search_id: paused, type: "batch_done", data: { batch_no: 0, kind: "mixed", n: 60, seconds: 1, zeros: 59, results: [result("acl:kept", 3)] } },
+    { search_id: paused, type: "status", data: { status: "paused" } },
+  ]);
+  // months of quick searches later the hub is full; all of them are finished
+  for (let i = 0; i < 120; i++) {
+    h.advance(60_000);
+    const id = h.create(`quick topic number ${i}`);
+    h.emit([{ search_id: id, type: "status", data: { status: "done" } }]);
+  }
+  assert.equal(h.browser("GET", "/state").body.searches.length, 50);
+  // the runner's database was reset: it reports the paused search lost
+  h.advance(1000);
+  h.emit([{ search_id: paused, type: "status", data: { status: "failed", error: LOST_ERROR, lost: true } }]);
+  // Search again (same words and mode): an older finished search makes room, not the lost one
+  h.advance(1000);
+  const again = h.create("table claim verification", "full");
+  const s = h.browser("GET", `/searches/${paused}`);
+  assert.equal(s.status, 200, "the lost search is kept");
+  assert.equal(s.body.search.lost, true);
+  assert.deepEqual(s.body.results.map((x: { paper: { id: string } }) => x.paper.id), ["acl:kept"], "with its results");
+  const listed = h.browser("GET", "/state").body.searches.map((x: { id: string }) => x.id);
+  assert.equal(listed.length, 50);
+  assert.ok(listed.includes(paused) && listed.includes(again));
+  const dropped = (h.db.prepare("SELECT search_id FROM commands WHERE kind = 'search.delete'").all() as { search_id: string }[])
+    .map((r) => r.search_id);
+  assert.equal(dropped.includes(paused), false, "the runner is not told to delete it");
+
+  // only lost and unfinished searches left: refused (the reason says to delete one), nothing dropped
+  const small = makeHub({ maxSearches: 2 });
+  const lost = small.create("first topic");
+  const running = small.create("second topic");
+  small.emit([
+    { search_id: lost, type: "status", data: { status: "failed", lost: true } },
+    { search_id: running, type: "status", data: { status: "scoring" } },
+  ]);
+  const before = small.poll(0).body.max_cmd_id;
+  const r = small.browser("POST", "/searches", { query: "third topic", mode: "quick" });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /^The hub keeps at most 2 searches\. None can make room: .*the runner lost them\. Stop or delete /);
+  assert.equal(small.poll(0).body.max_cmd_id, before, "no command was queued");
+  for (const id of [lost, running]) assert.equal(small.browser("GET", `/searches/${id}`).status, 200, id);
+  // deleting the lost search makes room
+  assert.equal(small.browser("DELETE", `/searches/${lost}`).status, 200);
+  assert.equal(small.browser("POST", "/searches", { query: "third topic", mode: "quick" }).status, 201);
+  assert.equal(small.browser("GET", `/searches/${running}`).status, 200);
+});
+
+test("a digest asked for in a lost search is queued without the search: no re-score can follow", () => {
+  const h = makeHub();
+  const lost = h.create("a search the runner lost");
+  const fine = h.create("a search the runner has");
+  h.emit([{ search_id: lost, type: "status", data: { status: "failed", lost: true } }]);
+  const after = h.poll(0).body.max_cmd_id;
+  let r = h.browser("POST", "/digests", { paper_ids: ["acl:a"], search_id: lost });
+  assert.deepEqual([r.status, r.body], [200, { queued: 1 }]);
+  r = h.browser("POST", "/digests", { paper_ids: ["acl:b"], search_id: fine });
+  assert.deepEqual([r.status, r.body], [200, { queued: 1 }]);
+  const cmds = h.poll(after).body.commands.map((c: { kind: string; search_id?: string; payload: unknown }) => [c.kind, c.search_id, c.payload]);
+  assert.deepEqual(cmds, [
+    ["digest.request", undefined, { paper_ids: ["acl:a"] }],
+    ["digest.request", fine, { paper_ids: ["acl:b"], search_id: fine }],
+  ]);
+  // the digest itself is queued all the same (it is shared by every search)
+  r = h.browser("GET", "/digests", undefined, "?ids=acl:a");
+  assert.deepEqual(r.body.items.map((x: { paper_id: string; status: string }) => [x.paper_id, x.status]), [["acl:a", "queued"]]);
+  // an unknown search is still a 404
+  assert.equal(h.browser("POST", "/digests", { paper_ids: ["acl:c"], search_id: "nosuchsearch" }).status, 404);
+  // once the runner reports the search again, digests are linked to it again
+  h.emit([{ search_id: lost, type: "status", data: { status: "paused" } }]);
+  h.browser("POST", "/digests", { paper_ids: ["acl:d"], search_id: lost });
+  const last = h.poll(after).body.commands.at(-1);
+  assert.deepEqual([last.search_id, last.payload], [lost, { paper_ids: ["acl:d"], search_id: lost }]);
+});
+
+test("a status after a lost one clears the mark and the lost error, whatever the status", () => {
+  const h = makeHub();
+  const snap = (id: string) => h.browser("GET", `/searches/${id}`).body.search;
+  const lose = (id: string, error?: string) =>
+    h.emit([{ search_id: id, type: "status", data: { status: "failed", lost: true, ...(error ? { error } : {}) } }]);
+  for (const status of ["review", "paused", "queued", "scoring", "done", "stopped"]) {
+    for (const error of [undefined, "its database was replaced"]) {
+      const id = h.create(`a search that comes back as ${status}`, "full");
+      lose(id, error);
+      assert.equal(snap(id).error, error ?? LOST_ERROR);
+      h.emit([{ search_id: id, type: "status", data: { status } }]);
+      const s = snap(id);
+      assert.deepEqual([s.status, "lost" in s, s.error], [status, false, null], `${status} after lost (${error ?? "LOST_ERROR"})`);
+    }
+  }
+  // a failed status without the mark: its own message, else the usual text, never the lost one
+  const failed = h.create("a search that comes back failed");
+  lose(failed);
+  h.emit([{ search_id: failed, type: "status", data: { status: "failed" } }]);
+  assert.deepEqual([snap(failed).error, "lost" in snap(failed)], ["The search failed.", false]);
+  lose(failed);
+  h.emit([{ search_id: failed, type: "status", data: { status: "failed", message: "glm is down" } }]);
+  assert.equal(snap(failed).error, "glm is down");
+  // an error of the new event's own is kept
+  const own = h.create("a search that comes back with its own error");
+  lose(own);
+  h.emit([{ search_id: own, type: "status", data: { status: "paused", error: "paused after a glm error" } }]);
+  assert.deepEqual([snap(own).status, snap(own).error, "lost" in snap(own)], ["paused", "paused after a glm error", false]);
+
+  // the 409 gates follow the mark: a paused one can be resumed again, a review one started
+  const paused = h.create("paused when its runner restarted", "full");
+  const review = h.create("in review when its runner restarted", "full");
+  h.emit([{ search_id: review, type: "spec", data: { spec: SPEC, seconds: 1 } }]);
+  lose(paused);
+  lose(review);
+  assert.equal(h.browser("POST", `/searches/${paused}/control`, { action: "resume" }).status, 409);
+  assert.equal(h.browser("POST", `/searches/${review}/start`, {}).status, 409);
+  // a restarted runner reports each of its review and paused searches once
+  h.emit([
+    { search_id: paused, type: "status", data: { status: "paused" } },
+    { search_id: review, type: "status", data: { status: "review" } },
+  ]);
+  // the cleared mark and error are stored
+  const again = makeHub({}, h.db);
+  for (const id of [paused, review]) {
+    const s = again.browser("GET", `/searches/${id}`).body.search;
+    assert.deepEqual(["lost" in s, s.error], [false, null], id);
+  }
+  assert.equal(h.browser("PATCH", `/searches/${review}/spec`, { spec: SPEC }).status, 200);
+  assert.equal(h.browser("POST", `/searches/${review}/start`, {}).status, 200);
+  assert.equal(h.browser("POST", `/searches/${paused}/control`, { action: "resume" }).status, 200);
+  assert.deepEqual([snap(paused).status, snap(paused).error], ["queued", null]);
+});
+
 test("poll_ms: a busy runner polls every 5 s instead of 15 s; hot and saver mode are unchanged", () => {
   const h = makeHub({ softDaily: 40 });
   const pollMs = (busy: boolean, after = 0) => h.poll(after, busy).body.poll_ms;

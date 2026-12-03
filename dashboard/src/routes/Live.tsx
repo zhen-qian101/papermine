@@ -22,7 +22,7 @@ import { IconBack, IconPlay, IconTrash } from "../features/live/icons.tsx";
 import { KeywordSection } from "../features/live/KeywordList.tsx";
 import { LiveSearchProgress } from "../features/live/LiveSearchProgress.tsx";
 import {
-  controlErrorText, CORPUS_PAPERS, FULL_SWEEP_TEXT, isRunning, isSaving, liveHref, MODE_LABEL, rankedRows, readState, relevantCount, searchAgainFrom,
+  controlErrorText, CORPUS_PAPERS, FULL_SWEEP_TEXT, isLost, isRunning, isSaving, liveHref, MODE_LABEL, rankedRows, readState, relevantCount, searchAgainFrom,
   targetBatches, type SearchView,
 } from "../features/live/model.ts";
 import { AccessNotice, BudgetNotice, ConnectionNotice, RunnerNotice } from "../features/live/Notices.tsx";
@@ -308,6 +308,7 @@ function SearchBody({ id, vs, runner, digests, saver }: {
         paper={digestPaper}
         row={digestRow}
         spec={spec}
+        lost={isLost(search)}
         entry={digestId ? snap.digests[digestId] : undefined}
         onClose={() => setDigestId(null)}
       />

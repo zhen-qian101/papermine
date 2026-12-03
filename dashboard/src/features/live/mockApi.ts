@@ -465,9 +465,12 @@ export function createMockApi(): LiveApi {
       let queued = 0;
       for (const id of ids) {
         if (digests.get(id)?.status === "done") continue;
-        const paper = req.search_id ? searches.get(req.search_id)?.results.get(id)?.paper ?? null : null;
-        digests.set(id, { status: "queued", updated: iso(), searchId: req.search_id ?? null, paper });
-        emit(req.search_id ?? null, "digest_status", { paper_id: id, status: "queued" });
+        const m = req.search_id ? searches.get(req.search_id) : undefined;
+        const paper = m?.results.get(id)?.paper ?? null;
+        // like the hub: a digest asked for in a lost search is not linked to it (no re-score)
+        const searchId = m && !m.search.lost ? m.search.id : null;
+        digests.set(id, { status: "queued", updated: iso(), searchId, paper });
+        emit(searchId, "digest_status", { paper_id: id, status: "queued" });
         digestQueue.push(id);
         queued += 1;
       }

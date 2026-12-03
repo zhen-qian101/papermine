@@ -183,9 +183,10 @@ Details: [docs/live-search.md §4.2 and §6](../docs/live-search.md).
 The hub validates every input (ids, enums, lengths, event types). It keeps at most 50
 searches: past that the oldest finished one (done, stopped, failed) is dropped with its
 results and events, and the runner gets a `search.delete` command; queued, running,
-paused and in-review searches are never dropped (with none finished, a new search gets a
-409). It also keeps the newest 5,000 events per search (the snapshot and the results are
-kept in full; the browser reads results in pages of at most 5,000, see
+paused and in-review searches are never dropped, nor are searches the runner lost (they
+keep their results until you delete them). With none to drop, a new search gets a 409.
+It also keeps the newest 5,000 events per search (the snapshot and the results are kept
+in full; the browser reads results in pages of at most 5,000, see
 [docs/live-search.md §4.1](../docs/live-search.md)).
 
 ### Local development

@@ -46,7 +46,9 @@ The runner only makes outbound requests (no inbound port, no tunnel). Threads:
   process.
 
 Start-up: :meth:`Engine.resume` re-queues interrupted work, so a restart
-continues every search at its first unfinished batch. SIGINT/SIGTERM: no new
+continues every search at its first unfinished batch. It sends the status of every
+active search and of this hub URL's searches in review or paused, so the hub clears a
+lost mark that a runner with another database left on them. SIGINT/SIGTERM: no new
 glm unit is started, the unit in flight may finish (up to ``grace_s`` from the
 signal; a second signal abandons it, and an abandoned unit is simply run again
 after the next start), a hub request in flight makes no further attempt and its
@@ -248,7 +250,8 @@ class Runner:
 
     # -------------------------------------------------------------- transport pieces
     def startup(self) -> list[str]:
-        """Runner id + :meth:`Engine.resume` (re-queue interrupted work)."""
+        """Runner id + :meth:`Engine.resume` (re-queue interrupted work, announce the
+        unfinished searches' statuses)."""
         _ = self.runner_id
         return self.engine.resume()
 

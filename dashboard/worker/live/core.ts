@@ -613,20 +613,22 @@ export class LiveHubCore {
   /**
    * Searches to drop so that `adding` more fit: the oldest finished ones (done, stopped,
    * failed), like the runner's own pruning. Work that can still go on (queued, running,
-   * in review, paused) is never dropped: with too few finished searches the new search
-   * is refused (409) and nothing changes.
+   * in review, paused) is never dropped, nor is a lost search (failed, but the page
+   * promises it keeps its results until the user deletes it): with too few searches to
+   * drop the new search is refused (409) and nothing changes.
    */
   private retentionVictims(adding: number): string[] {
     const excess = this.searches.size + adding - this.maxSearches;
     if (excess <= 0) return [];
-    const finished = this.ordered().filter((e) => FINISHED.includes(e.search.status));
-    if (finished.length < excess) {
+    const droppable = this.ordered().filter((e) => FINISHED.includes(e.search.status) && !e.search.lost);
+    if (droppable.length < excess) {
       throw conflict(
-        `The hub keeps at most ${this.maxSearches} searches, and the ones it has are still ` +
-          "queued, running, paused or in review. Stop or delete a search you no longer need, then try again.",
+        `The hub keeps at most ${this.maxSearches} searches. None can make room: they are still ` +
+          "queued, running, paused or in review, or the runner lost them. " +
+          "Stop or delete a search you no longer need, then try again.",
       );
     }
-    return finished.slice(0, excess).map((e) => e.search.id);
+    return droppable.slice(0, excess).map((e) => e.search.id);
   }
 
   /** Oldest first (stable for equal timestamps). */
@@ -821,8 +823,11 @@ export class LiveHubCore {
     const ids = paperIds(body.paper_ids);
     let searchId: string | null = null;
     if (body.search_id !== undefined && body.search_id !== null) {
-      if (!isSearchId(body.search_id) || !this.searches.has(body.search_id)) throw notFound("No such search.");
-      searchId = body.search_id;
+      const e = isSearchId(body.search_id) ? this.searches.get(body.search_id) : undefined;
+      if (!e) throw notFound("No such search.");
+      // a lost search gets no re-score (the runner has no record of it): the digest is
+      // still made and shared by every search, but queued without the search
+      if (!e.search.lost) searchId = e.search.id;
     }
     const ts = this.iso();
     const payload: Record<string, unknown> = searchId ? { paper_ids: ids, search_id: searchId } : { paper_ids: ids };
@@ -1390,10 +1395,15 @@ function notLost(s: Search): void {
 function applyStatus(s: Search, d: Record<string, unknown>, ts: string): void {
   // lost: the runner has no record of the search (its database was reset or replaced).
   // The search is failed for good; only a later status of the runner's own (it has the
-  // search after all, e.g. its old database came back) takes the mark away.
+  // search after all: its old database came back, or a restarted runner reports its
+  // review and paused searches) takes the mark away, and the error that came with it,
+  // whatever the new status; an error of the new event's own is kept (below).
   const lost = d.lost === true;
   if (lost) s.lost = true;
-  else delete s.lost;
+  else {
+    if (s.lost) s.error = null;
+    delete s.lost;
+  }
   const status: Status = lost ? "failed" : (d.status as Status);
   s.status = status;
   // The runner's own times when it sends them: exact even when an outbox backlog

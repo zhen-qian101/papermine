@@ -379,16 +379,19 @@ export function applyEvents(view: SearchView, events: readonly LiveEvent[], now:
         const status = eventStatus(d);
         const finished = isFinished(status);
         const wasFinished = isFinished(search.status);
+        // the mark goes with the error it came with, whatever the new status (as on the hub)
+        const prevError = search.lost === true && !lost ? null : search.error;
         search = {
           ...search,
           status,
-          error: lost ? (typeof s.error === "string" && s.error ? s.error : LOST_TEXT) : s.error ?? (status === "failed" ? search.error : null),
+          error: lost ? (typeof s.error === "string" && s.error ? s.error : LOST_TEXT) : s.error ?? (status === "failed" ? prevError : null),
           finished: finished ? search.finished ?? e.ts : null,
           // the snapshot is authoritative; this only covers the moments before it is re-read
           can_continue: status === "done" ? search.mode === "quick" : status === "stopped" ? search.can_continue : false,
         };
-        // A later status without the mark means the runner has the search after all; the
-        // hub drops the mark too.
+        // A later status without the mark means the runner has the search after all (its
+        // old database came back, or it restarted and reports its review and paused
+        // searches); the hub drops the mark and its error too.
         if (lost) search = { ...search, lost: true };
         else if (search.lost !== undefined) { search = { ...search }; delete search.lost; }
         act = { ...act, message: s.message ?? null, waitingSlot: null, current: status === "scoring" ? act.current : null };
@@ -551,6 +554,16 @@ export function digestRescore(r: Rescore): DigestRescore {
     return { kind: "unscored", text: NO_DIGEST_SCORE_TEXT, why };
   }
   return { kind: "none" };
+}
+
+/**
+ * What the re-score cell says before there is a re-score. A lost search never gets one:
+ * the hub queues its digests without the search (docs/live-search.md, lost searches).
+ */
+export function noRescoreText(lost: boolean): string {
+  return lost
+    ? "No re-score. The runner lost this search, so it does not re-score papers here."
+    : "Not re-scored yet. It follows a digest made inside this search.";
 }
 
 // ---------------------------------------------------------------- controls the user sent

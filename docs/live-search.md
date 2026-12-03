@@ -183,7 +183,10 @@ ligatures, curly quotes and dashes, line-break hyphenation, whitespace, case).
   point dropped or added (`0.50` / `0.5`, `4.00` / `4.0`). An integer and a decimal stay
   different (`4` is a cut of `4.0`, as `72` is of `72.45`), and trailing zeros of an
   integer count (`12,340` is not `1,234`). Dotted versions (`3.1.3`), comma lists
-  (`1,2,3`) and numbers inside words (`GPT4`, `7B`) are not rewritten. This second check
+  (`1,2,3`) and numbers inside words (`GPT4`, `7B`) are not rewritten. A number after a
+  label word (`Section 3.10`, `PyTorch 1.10`) or shaped like an id (`2401.12340`,
+  `10.1080/`) keeps its trailing zeros. A number that starts with `0.` or `.`, or is
+  followed by `%`, `±` or another number (a table row), is still a value. This second check
   tolerates as many changed words as the first. A space before `%` is ignored, so
   `12 %` and `12%` are `exact`.
 - `missing`: none of these; `empty`: no quote. The digest's `pass_rate` is
@@ -224,7 +227,7 @@ digits as the one left out (`0.81` after a dropped `0.811`): that quote is `miss
 | Method + path | Body | Response |
 |---|---|---|
 | `GET /api/live/state` | – | `{runner: {online, last_seen, version, busy, slot: "max_concurrency=1"}, searches: SearchSummary[] (newest first, ≤50), digests: {queued, running}, budget: {day: "YYYY-MM-DD", requests, soft_limit, saver}}` (`budget`: §7) |
-| `POST /api/live/searches` | `{query: string(3..500), mode: "quick"\|"full"}` | `201 {id}`; `409` when the hub already holds 50 searches and none of them is finished (§6) |
+| `POST /api/live/searches` | `{query: string(3..500), mode: "quick"\|"full"}` | `201 {id}`; `409` when the hub already holds 50 searches and none of them can be dropped: none is finished, or only lost ones are (§6) |
 | `GET /api/live/searches/:id` | – | `{search: Search, results: Result[], keyword: PaperMeta[], keyword_total, last_seq, results_total, results_next}`: `results` is the first page (below) |
 | `GET /api/live/searches/:id/results?after=<results_next>&limit=<1..5000>` | – | `{results: Result[], results_total, results_next}`: the next page |
 | `GET /api/live/searches/:id/events?after=<seq>` | – | `{events: Event[], last_seq}` (≤500 per call) |
@@ -232,7 +235,7 @@ digits as the one left out (`0.81` after a dropped `0.811`): that quote is `miss
 | `POST /api/live/searches/:id/start` | `{spec?}` | `{ok}` (review → queued); `409` on a lost search |
 | `POST /api/live/searches/:id/control` | `{action: "pause"\|"resume"\|"stop"\|"continue_full"}` | `{ok}`, or `409` when the action does not fit the status, or for `resume` / `continue_full` on a lost search (below) |
 | `DELETE /api/live/searches/:id` | – | `{ok}` (also stops it) |
-| `POST /api/live/digests` | `{paper_ids: string[] (1..50), search_id?: string}` | `{queued: n}` |
+| `POST /api/live/digests` | `{paper_ids: string[] (1..50), search_id?: string}` | `{queued: n}` (`404` for an unknown `search_id`; a lost search's id is dropped, below) |
 | `GET /api/live/digests?ids=a,b` | – | `{items: {paper_id, status, level?, updated}[]}` |
 | `GET /api/live/digests/:paper_id` | – | `{paper_id, digest: Digest, meta}` or 404 |
 
@@ -304,6 +307,12 @@ again links to `/live?q=<words>&mode=<quick|full>`: the search form is filled in
 the same words (trimmed, at most 500 characters; an unknown mode means quick), that
 mode's button is the primary (Enter) one, and nothing is created until the user starts
 it. The recent list shows "The runner lost this search" instead of the error.
+Retention never drops a lost search (§6): it keeps its results until the user deletes
+it. A digest asked for in a lost search (`POST /digests` with its `search_id`) is
+queued without the search (`digest.request` with no `search_id`, in the command and in
+its payload): the digest is still made and shared by every search, but no re-score
+follows. The digest panel's re-score cell then says "No re-score. The runner lost this
+search, so it does not re-score papers here." instead of "Not re-scored yet".
 
 Browser requests carry `X-Live-Visible: 1` from a visible tab and `X-Live-Visible: 0`
 from a hidden one (`document.visibilityState`), with one exception: the header's
@@ -442,14 +451,22 @@ The hub checks `data.lost` on a status event: a boolean when present; anything e
 snapshot `lost: true` (persisted), status `failed` whatever `data.status` says, `error`
 = `data.error` or `LOST_ERROR`, `finished` set as for any failed status. Results and the
 event log are kept. Resume, Continue, Start and spec edits then answer `409` (§4.1). A
-later status event for that search without `lost` removes the mark and is applied as
-usual: only a runner that has the search sends one (its old database came back).
+later status event for that search without `lost`, whatever its status, removes the
+mark and the error that came with it (`LOST_ERROR` or the lost event's own `error`),
+then is applied as usual: the event's own `error` is kept, and a `failed` one without
+an error gets its `message` or "The search failed.". The 409s follow the mark, so a
+paused search can be resumed again and one in review started. Only a runner that has
+the search sends such an event: its old database came back, or the runner restarted
+(on start it sends one `status` event for each of its searches in `review` or
+`paused`). The page drops the mark and the lost error the same way as soon as the event
+arrives, then re-reads the snapshot.
 
 Known limit, **one runner database per hub**: two runner databases polling one hub (two
 machines, or a test run with a scratch storage root pointed at the deployed hub) report
 each other's unfinished searches lost within about one poll. The hub then refuses Resume
 and Start on them, and only a status event from the runner that has the search clears
-the mark. Point test runners at a local `wrangler dev`.
+the mark (for its review and paused searches, at its next start). Point test runners at
+a local `wrangler dev`.
 
 **One runner database, several hubs.** A runner database may serve several hubs (the
 deployed one and a local `wrangler dev`). Each search created through a hub records it
@@ -613,9 +630,10 @@ keyword list, and the event log. Digests: one row per paper (`status`, `digest` 
 Retention: the DO keeps at most 50 searches. A new search past that drops the **oldest
 finished** one (done, stopped or failed; by `created`) with its rows and sends the runner
 `search.delete {reason: "retention"}`, like the runner's own pruning. A queued, running,
-paused or in-review search is never dropped: when none of the 50 is finished,
-`POST /searches` answers `409` ("stop or delete a search you no longer need") and changes
-nothing.
+paused or in-review search is never dropped, and neither is a lost one (failed, but the
+page promises it keeps its results until the user deletes it, §4.1). When no search can
+be dropped, `POST /searches` answers `409` ("…None can make room: …or the runner lost
+them. Stop or delete a search you no longer need, then try again.") and changes nothing.
 
 `batch_retry.attempt` is the number of the try now starting: failed tries of the batch
 so far + 1 (2 = the first retry), plus one for each split of a truncated reply in this

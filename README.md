@@ -190,8 +190,12 @@ only that hub's unfinished searches and then receives every command of the reset
 
 The other way round, when the runner's database is lost or replaced, the runner reports
 the hub's unfinished searches it has no record of as lost, about one poll after it starts.
-Such a search shows as failed with "The runner lost this search" and keeps its results.
-It cannot be resumed; **Search again** fills in a new search with the same words and mode.
+Such a search shows as failed with "The runner lost this search" and keeps its results
+until you delete it: the hub never drops it to make room for a new search. It cannot be
+resumed; **Search again** fills in a new search with the same words and mode. Digests
+still work there, but its papers get no re-score from the digest. If the runner that has
+the search reports it again (its old database is back, or it restarts with the search
+paused or in review), the search is no longer lost and can run again.
 
 Only one runner database should poll a hub. A second one (another machine, or a test run
 with a scratch storage root) would report the first one's unfinished searches lost. Point

@@ -10,7 +10,7 @@ import { fmtLeft, settleEta } from "./eta.ts";
 import { milestone, tabPrefix } from "./hooks.ts";
 import {
   answersRequest, applyEvents, cleanSpec, controlButtons, controlDelayText, controlErrorText, coverageEstimate, coverageNotes, DIGEST_SECONDS, digestRescore, etaHold,
-  etaLeftMs, holdSince, isLost, isSaving, keptText, keywordRowNote, LOST_TEXT, lostErrorText, MAX_QUERY_CHARS, MAX_RESULT_PAGES, NO_DIGEST_SCORE_TEXT, normCheck, parseDigest,
+  etaLeftMs, holdSince, isLost, isSaving, keptText, keywordRowNote, LOST_TEXT, lostErrorText, MAX_QUERY_CHARS, MAX_RESULT_PAGES, NO_DIGEST_SCORE_TEXT, noRescoreText, normCheck, parseDigest,
   passiveStatePoll, pctDone, primarySearch, rankedRows, readState, refreshFromSnapshot, requestedNoteText, retryLine, RUNNER_BUSY_POLL_S, RUNNER_SLOW_POLL_S,
   SCREENING_TIME_LABEL, SCREENING_TIME_NOTE, screeningMs, searchAgainFrom, searchAgainHref, searchPollDelay, settleRequest, specDraftOnUpdate, specProblems,
   stageSteps, stallMs, summaryError, targetBatches, variantId, viewFromSnapshot, withResultPages, withStatusSeqs,
@@ -768,6 +768,43 @@ test("lost search: the runner's lost status marks the view, a later status witho
   assert.equal(lostErrorText({ error: null }), LOST_TEXT);
   assert.equal(lostErrorText({ error: "  " }), LOST_TEXT);
   assert.equal(lostErrorText({ error: "its database was replaced" }), "its database was replaced");
+});
+
+test("lost search: a later status without the mark clears the lost error too, as on the hub", () => {
+  const actions = (s) => controlButtons(s).map((b) => `${b.action}:${b.label}`).join(" ");
+  const lostView = (error) => viewFromSnapshot({ search: search({ mode: "full", status: "failed", error, lost: true, finished: ts(30), progress: progress({ done_batches: 40 }) }), results: [result("a", 3, 1)], keyword: [], last_seq: 30 }, NOW);
+  for (const error of [LOST_TEXT, "its database was replaced"]) {
+    const v0 = lostView(error);
+    assert.equal(actions(v0.search), "");
+    // a restarted runner reports each of its review and paused searches once
+    const review = applyEvents(v0, [ev(31, "status", { status: "review" })], NOW).view;
+    assert.deepEqual([review.search.status, "lost" in review.search, review.search.error], ["review", false, null]);
+    assert.equal(review.stale, true, "re-read the snapshot");
+    const paused = applyEvents(v0, [ev(31, "status", { status: "paused" })], NOW).view;
+    assert.deepEqual([paused.search.status, "lost" in paused.search, paused.search.error], ["paused", false, null]);
+    assert.equal(actions(paused.search), "resume:Resume stop:Stop", "it can be resumed again");
+    assert.equal(paused.stale, true);
+    // whatever the status: a failed one without an error of its own drops the lost text too
+    for (const status of ["queued", "scoring", "done", "stopped", "failed"]) {
+      const v = applyEvents(v0, [ev(31, "status", { status })], NOW).view;
+      assert.deepEqual([v.search.status, isLost(v.search), v.search.error], [status, false, null], `${status} after lost (${error})`);
+    }
+    // an error of the new event's own is kept
+    const own = applyEvents(v0, [ev(31, "status", { status: "failed", error: "glm is down" })], NOW).view;
+    assert.deepEqual([own.search.error, isLost(own.search)], ["glm is down", false]);
+  }
+  // a failed search that was never lost keeps its error, as before
+  const failed = viewFromSnapshot({ search: search({ status: "failed", error: "glm is down", finished: ts(30) }), results: [], keyword: [], last_seq: 30 }, NOW);
+  assert.equal(applyEvents(failed, [ev(31, "status", { status: "failed" })], NOW).view.search.error, "glm is down");
+});
+
+test("lost search: the drawer's re-score cell says there is no re-score", () => {
+  assert.equal(noRescoreText(false), "Not re-scored yet. It follows a digest made inside this search.");
+  assert.equal(noRescoreText(true), "No re-score. The runner lost this search, so it does not re-score papers here.");
+  const viewer = readFileSync(new URL("./DigestViewer.tsx", import.meta.url), "utf8");
+  assert.match(viewer, /noRescoreText\(lost\)/);
+  assert.doesNotMatch(viewer, /Not re-scored yet/, "the drawer says it through noRescoreText");
+  assert.match(readFileSync(new URL("../../routes/Live.tsx", import.meta.url), "utf8"), /<DigestViewer[^>]*\slost=\{isLost\(search\)\}/s);
 });
 
 test("lost search: no Retry or Resume; other searches keep their controls", () => {
