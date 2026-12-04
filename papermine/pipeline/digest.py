@@ -390,6 +390,20 @@ def _unwrap_digest(obj: Any) -> Any:
     return obj
 
 
+def aspect_lines(data: Any) -> list[tuple[str, str]]:
+    """``(label, plain text)`` for each non-empty aspect of a digest, in contract
+    order, unshortened and without evidence quotes (``pm live export``)."""
+    data = _unwrap_digest(data)
+    if not isinstance(data, dict):
+        return []
+    out = []
+    for key, label in _LABELS:
+        body = _aspect_line(key, data.get(key))
+        if body:
+            out.append((label, body))
+    return out
+
+
 def digest_text_for_scoring(data: Any, *, max_chars: int = 2500) -> str:
     """Compact plain text of a digest (tldr, paper type, research areas and the
     8 aspects, without evidence quotes or references), at most ``max_chars``

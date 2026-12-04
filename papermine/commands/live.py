@@ -1,8 +1,9 @@
-"""Live topic search commands: ``pm live search | status | serve | token | digest``.
+"""Live topic search commands: ``pm live search | status | export | serve | token | digest``.
 
     pm live search "<query>" [--full] [--quick-batches N] [--dry-llm] [--yes]
     pm live search --resume ID [--full] [--dry-llm] [--yes]
     pm live status [--limit N]
+    pm live export [ID... | --all] [--out DIR] [--min-score N] [--abstracts all|strong|none] [--stdout]
     pm live serve [--hub URL] [--once] [--dry-llm]
     pm live token [--show] [--dev-vars]
     pm live digest PID... [--no-fetch] [--force]      (same as ``pm digest``)
@@ -16,6 +17,10 @@ confirm the spec (``--yes`` skips the question). Ctrl-C pauses the search;
 --full`` turns a finished quick search into the full screening).
 ``--dry-llm`` replaces every glm call with a deterministic fake (testing only:
 its verdicts are meaningless and its spec label starts with "[fake]").
+
+``pm live export`` writes a readable Markdown copy of searches (spec, every paper
+scored >= 1 with glm's reason, digests, curated summary TL;DRs) to
+``<storage>/live-exports/<id>.md`` plus an ``index.md``; ``--stdout`` prints one.
 
 ``pm live serve`` is the runner that connects this machine to the dashboard's
 live hub (``papermine/live/runner.py``, docs/live-search.md §4.2, §5): it polls
@@ -327,6 +332,45 @@ def cmd_status(args) -> int:
     return 0
 
 
+# ------------------------------------------------------------------ export
+def cmd_export(args) -> int:
+    from ..live import export as ex
+    from ..live import store as lstore
+    from ..store import db
+
+    ids = list(dict.fromkeys(args.ids or []))
+    if args.all:
+        conn = db.connect()
+        try:
+            lstore.ensure_tables(conn)
+            ids += [s["id"] for s in lstore.list_searches(conn) if s["id"] not in ids]
+        finally:
+            conn.close()
+    if not ids:
+        print("Name one or more search ids (see `pm live status`) or use --all.", file=sys.stderr)
+        return 2
+    if args.stdout:
+        if len(ids) != 1:
+            print("--stdout prints one search; name exactly one id.", file=sys.stderr)
+            return 2
+        md = ex.search_markdown(db.connect, ids[0], min_score=args.min_score,
+                                abstracts=args.abstracts)
+        if md is None:
+            print(f"No live search with id {ids[0]!r}.", file=sys.stderr)
+            return 1
+        sys.stdout.write(md)
+        return 0
+    out = Path(args.out) if args.out else ex.default_dir()
+    written, unknown = ex.export(db.connect, ids, out, min_score=args.min_score,
+                                 abstracts=args.abstracts)
+    for p in written:
+        print(p)
+    print(f"{out / 'index.md'} (index of all searches)")
+    for sid in unknown:
+        print(f"No live search with id {sid!r}.", file=sys.stderr)
+    return 1 if unknown else 0
+
+
 # ------------------------------------------------------------------ serve / digest
 def cmd_serve(args) -> int:
     from ..live import runner
@@ -538,7 +582,7 @@ def cmd_token(args) -> int:
 
 
 def register(sub) -> None:
-    """Register ``pm live`` (search, status, serve, token, digest)."""
+    """Register ``pm live`` (search, status, export, serve, token, digest)."""
     p = sub.add_parser("live", help="live topic search: glm reads the corpus for a query")
     lsub = p.add_subparsers(dest="live_cmd", required=True)
 
@@ -562,6 +606,19 @@ def register(sub) -> None:
     pst = lsub.add_parser("status", help="list live searches in the local DB with progress")
     pst.add_argument("--limit", type=int, default=20)
     pst.set_defaults(func=cmd_status)
+
+    pe = lsub.add_parser("export", help="write readable Markdown copies of live searches "
+                                        "(<storage>/live-exports/)")
+    pe.add_argument("ids", nargs="*", metavar="ID", help="search id(s), see `pm live status`")
+    pe.add_argument("--all", action="store_true", help="every search in the database")
+    pe.add_argument("--out", default=None, metavar="DIR",
+                    help="output folder (default <storage>/live-exports)")
+    pe.add_argument("--min-score", type=int, choices=(1, 2, 3), default=1,
+                    help="lowest glm score to list (default 1)")
+    pe.add_argument("--abstracts", choices=("strong", "all", "none"), default="strong",
+                    help="include abstracts for scores 2-3 (strong, default), every score, or none")
+    pe.add_argument("--stdout", action="store_true", help="print one search instead of writing files")
+    pe.set_defaults(func=cmd_export)
 
     pv = lsub.add_parser("serve", help="run the live-search runner: connect this machine to "
                                        "the dashboard hub (polls; outbound only)")

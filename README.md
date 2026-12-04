@@ -170,6 +170,11 @@ hub. It only makes outbound requests (it polls; no open port, no tunnel), keeps 
 in the local database, and resumes unfinished searches after a restart. `./pm live search
 "<query>"` runs a search in the terminal without the hub; `./pm live status` lists them.
 
+Results, digests and specs are kept in the local database. `./pm live export --all` writes
+a readable Markdown copy of every search (spec, each paper scored >= 1 with glm's reason,
+digests, curated summary TL;DRs; abstracts for scores 2–3) to `<storage>/live-exports/`,
+with an `index.md`; `./pm live export ID --stdout` prints one.
+
 ```bash
 ./pm live serve                    # [live] hub_url + runner_token from config.local.toml
 ./pm live serve --once             # one poll/handle/flush cycle, no glm (smoke test)
@@ -266,11 +271,13 @@ Everything papermine downloads or generates lives under the storage root
 
 ```
 <storage root>/
-  papermine.db     SQLite: corpus, triage, judgments, summaries, works, refs (+ FTS5)
+  papermine.db     SQLite: corpus, triage, judgments, summaries, digests, works, refs,
+                   live searches (live_searches, live_scores, live_plan) (+ FTS5)
   pdfs/            downloaded PDFs, one per paper
   cache/           HTTP response cache (venue dumps, OpenAlex, OpenReview)
   exports/         judge export files
   logs/            long-run logs
+  live-exports/    Markdown copies of live searches (`pm live export`)
   r2-manifest.json PDFs already copied to the private R2 bucket (key, sha256, size)
   vault/           Obsidian vault of the `pm add` tool (below)
 ```
