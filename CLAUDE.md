@@ -45,6 +45,11 @@ systemd user service) writes to it all the time.
   `PM_STORAGE_ROOT` and a local `wrangler dev`, never the deployed dashboard.
 - A push to `main` that touches `dashboard/**` redeploys the public dashboard.
 
+## Open design notes
+
+- `docs/cloudflare-only-option.md`: the costs of running live search entirely on
+  Cloudflare. Recorded for a future decision; not planned.
+
 ## Checks
 
 ```bash
